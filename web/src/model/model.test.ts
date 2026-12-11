@@ -88,6 +88,13 @@ describe("reducer", () => {
       "retry-dlq": { dlq: 1 },
       prewarm: {},
       "warm-pair": { completed: 2 },
+      "home-handles": { completed: 1 },
+      "home-forwards": { completed: 1 },
+      "home-offline": { rejected: 1 },
+      "home-paused": { decided: 1 },
+      "alarm-rescue": { decided: 1 },
+      "prewarm-skipped": {},
+      "retries-queued": { dlq: 1 },
     };
     for (const sc of SCENARIOS) {
       const s = finalState(buildScenario(sc.id));
@@ -100,7 +107,7 @@ describe("reducer", () => {
   });
 
   it("CPU-only scenarios never start the GPU", () => {
-    for (const id of ["laya-reject", "decision-only", "prewarm"]) {
+    for (const id of ["laya-reject", "decision-only", "prewarm", "home-handles", "home-offline", "home-paused", "alarm-rescue", "prewarm-skipped", "retries-queued"]) {
       const s = finalState(buildScenario(id));
       expect(s.runtime.gpuMs, id).toBe(0);
     }
@@ -173,5 +180,89 @@ describe("replay", () => {
     const fresh = new ReplayCursor(tl, 5).stateAt(mid);
     expect(viaSeek).toEqual(fresh);
     expect(end.cp.state).toBe("stopped");
+  });
+});
+
+describe("home-primary samples", () => {
+  const ev = (id: string) => sortEvents(buildScenario(id));
+  const at = (id: string, pick: (e: DashboardEvent) => boolean) => {
+    const all = ev(id);
+    return reduceAll(all.filter((e) => e.ts <= all.find(pick)!.ts), initialState(0));
+  };
+
+  it("no sample wakes the tower without a stale heartbeat, a paused PC, a forward or an alarm first", () => {
+    for (const sc of SCENARIOS) {
+      let s = initialState(0);
+      for (const e of ev(sc.id)) {
+        if (e.kind === "cp.state" && e.data.state === "pending") {
+          const why = s.home.state === "offline" || s.home.state === "paused" || s.pulses.decision?.kind === "alarm" || Object.values(s.jobs).some((j) => j.step === "forwarding");
+          expect(why, `${sc.id} wakes at ${e.id}`).toBe(true);
+        }
+        s = reduce(s, e);
+      }
+    }
+  });
+
+  it("home PC handles it: inbox, home bench, archive, and nothing in AWS compute moves", () => {
+    const s = finalState(buildScenario("home-handles"));
+    const j = Object.values(s.jobs)[0];
+    expect(j.hops.map((h) => h.to)).toEqual(["arch", "workflow", "home", "homeLaya", "homeModel", "homeLaya", "crate"]);
+    expect(j.executedBy).toBe("home");
+    expect(s.runtime.cpMs + s.runtime.gpuMs).toBe(0);
+    expect(ev("home-handles").some((e) => e.kind === "cp.state")).toBe(false);
+  });
+
+  it("home forwards a big job: home bench to the GPU tray, then the cloud finishes it", () => {
+    const s = finalState(buildScenario("home-forwards"));
+    const j = Object.values(s.jobs)[0];
+    const hops = j.hops.map((h) => h.to);
+    expect(hops.slice(0, 5)).toEqual(["arch", "workflow", "home", "homeLaya", "gpuQueue"]);
+    expect(hops).toContain("core");
+    expect(j.executedBy).toBe("cloud");
+    expect(j.forwardReason).toBe("laya");
+    expect(s.runtime.gpuMs).toBeGreaterThan(0);
+  });
+
+  it("offline and paused fall back to the cloud at submit", () => {
+    for (const id of ["home-offline", "home-paused"]) {
+      const s = at(id, (e) => e.kind === "lambda.invoked" && e.data.action === "wake");
+      expect(s.home.state, id).toBe(id === "home-offline" ? "offline" : "paused");
+      expect(finalState(buildScenario(id)).counters.byExecutor, id).toEqual({ home: 0, cloud: 1 });
+    }
+  });
+
+  it("alarm rescue: the lease expires, the alarm rings after the threshold, the cloud takes over", () => {
+    const all = ev("alarm-rescue");
+    const queued = all.find((e) => e.kind === "job.enqueued")!.ts;
+    const ring = all.find((e) => e.kind === "alarm.state" && e.data.state === "ALARM")!.ts;
+    expect(ring - queued).toBeGreaterThanOrEqual(CONFIG.workflowAlarmSeconds * 1000 - 1);
+    const s = at("alarm-rescue", (e) => e.kind === "lambda.invoked" && e.data.action === "alarm_wake");
+    expect(s.pulses.decision?.kind).toBe("alarm");
+    const j = Object.values(finalState(all).jobs)[0];
+    expect(j.hops.map((h) => h.to)).toContain("worker");
+    expect(j.executedBy).toBe("cloud");
+    expect(finalState(all).alarms.workflow.state).toBe("OK");
+  });
+
+  it("pre-warm skipped: the tick stops at the wake switch and nothing wakes", () => {
+    const s = finalState(buildScenario("prewarm-skipped"));
+    expect(s.pulses.prewarmSkipped).toBeDefined();
+    expect(ev("prewarm-skipped").some((e) => e.kind === "cp.state")).toBe(false);
+  });
+
+  it("retries stay queued: attempts 1 and 2 return to the inbox, only attempt 3 dead-letters", () => {
+    const all = ev("retries-queued");
+    const fails = all.filter((e) => e.kind === "job.failed");
+    expect(fails).toHaveLength(CONFIG.maxReceiveCount);
+    for (const f of fails.slice(0, -1)) {
+      const s = at("retries-queued", (e) => e.id === f.id);
+      const j = Object.values(s.jobs)[0];
+      expect(j.location).toBe("workflow");
+      expect(j.step).toBe("retrying");
+      expect(j.outcome).toBeUndefined();
+    }
+    const j = Object.values(finalState(all).jobs)[0];
+    expect(j.location).toBe("workflowDlq");
+    expect(j.receiveCount).toBe(CONFIG.maxReceiveCount);
   });
 });

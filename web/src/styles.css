@@ -259,3 +259,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; }
 }
+
+/* Scene notes (home station, wake decision) */
+.chip { font: 11px var(--mono); padding: 2px 7px; border-radius: 6px; background: rgba(22, 31, 69, 0.9); border: 1px solid var(--line); color: var(--fg); white-space: nowrap; }
+.chip-home { border-color: #ffb38a; color: #ffb38a; }
+.chip-warn { border-color: var(--amber); color: var(--amber); }
+.zone-label.zone-home { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: #ffb38a; white-space: nowrap; }

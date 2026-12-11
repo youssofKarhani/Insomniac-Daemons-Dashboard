@@ -29,6 +29,9 @@ the structure and must be dropped when copied into `components.ts`.
 | Archive (S3) | Three prefixes, lifecycle, public access block | Shallow |
 | Network (VPC) | Two subnets, route table, internet gateway, security group | Medium |
 | Capacity arm (Cluster Autoscaler) | Node group, scale-up / scale-down rules | Shallow |
+| Home PC (off AWS) | Case → CPU side (LAYA, routing) → GPU side (llama3, auto-pause) → worker (poll, lease, forward) | Deep (built, §16) |
+| Ledger (DynamoDB) | Five card kinds → lease rule, expiry, index → billing | Medium (built, §17) |
+| Alarm bells (CloudWatch) | Metric → threshold → action | Shallow (built, §18) |
 | Demand lever (KEDA) | Trigger, auth, scaled target | Shallow |
 | LAYA gate | Model, three question types, gate and verify thresholds | Medium |
 | Idle timer | Timer → four idle checks → shutdown steps | Medium, very visual |
@@ -149,32 +152,38 @@ filled to 35%, the coder slot hollow and dashed.
 
 ```
 Relay
-├─ Event router: schedule? → prewarm · EC2 state change? → stop guard · else → HTTP
+├─ Event router: queue-age alarm? → wake · schedule? → prewarm · EC2 state change? → stop guard · else → HTTP
 ├─ HTTP handlers
 │  ├─ health (open)
 │  ├─ wake: start tower if stopped, resume GPU launches                          observed (lambda.invoked)
 │  ├─ status: tower state + queue counts
-│  └─ jobs: validate → large payload (>128 KB) to S3 → enqueue → wake → 202       observed (ingress.request)
-├─ Token check (shared key, constant-time compare)
+│  ├─ jobs: validate → idempotency → payload > 64 KB to S3 → job record in the ledger
+│  │        → enqueue → heartbeat check → wake only if the home PC is not online → 202
+│  │                                                                          observed (ingress.request; skip planned)
+│  └─ jobs/{id}, jobs/{id}/result: read from the ledger (+ S3), own jobs only   sample-only (ingress.read)
+├─ Key check: per-app X-API-Key (sha256 hashes, optional IP allowlist); every route but /health
+├─ Heartbeat check: online = accepting and last beat < 90 s; a ledger error counts as offline (wakes)
+├─ Pre-warm: skipped while the home PC is online                              inferred (no log line of its own)
 └─ Stop guard: tower stopping → GPU group to 0, launches suspended               observed (guard.latch)
 ```
 
-Facts: `services/wake_lambda/handler.py:66-406`, `terraform/modules/serverless_wake/main.tf:100-118`.
+Facts: `services/wake_lambda/handler.py`, `services/wake_lambda/jobs_api.py`, `terraform/modules/serverless_wake/main.tf`
+(re-read 2026-12-11, after platform PRs #1 and #2).
 
 ## 6. Front door: API Gateway HTTP API
 
 ```
 Arch
-├─ One catch-all route ($default)
+├─ Routes: $default (POST /jobs, POST /wake, GET /status, GET /health, told apart by the Lambda)
+│          GET /jobs/{job_id}, GET /jobs/{job_id}/result (own throttle 20/s, burst 40)
+│          ANY /orchestrator/{proxy+} (to the tower while awake; 20/s, burst 40)
 ├─ Lambda proxy integration (payload format 2.0)
-├─ Stage $default, auto-deploy
-└─ CORS: any origin; no throttling, no authorizer (the token is checked inside the Lambda)
+├─ Stage $default, auto-deploy, default throttle 5/s, burst 10
+└─ CORS: any origin. No API Gateway authoriser: the per-app key is checked inside the Lambda (§5)
 ```
 
-**Correction for the scene:** the arch draws four route lights and the inspector says "Routes: /jobs,
-/wake, /status, /health". At the gateway there is one route; the four paths are told apart by the
-Lambda's router (§5). The teardown should show a single lane through the arch that splits inside the
-relay. Facts: `serverless_wake/main.tf:126-168`.
+The arch draws the four catch-all paths and the two read routes as route lights, plus a key badge;
+the inspector says the catch-all is split by the Lambda. Facts: `serverless_wake/main.tf`, `variables.tf`.
 
 ## 7. Queues: SQS ×4
 
@@ -185,7 +194,9 @@ relay. Facts: `serverless_wake/main.tf:126-168`.
 | GPU tray | 360 s, worker extends every 30 s | 1 day | → GPU bin after 3 receives | observed |
 | GPU bin (DLQ) | default | 14 days | — | observed |
 
-All: 256 KB max message, client long-polls 2 s, default encryption. **Teardown:** the tray lifts to
+All: 256 KB max message, workers receive with 20 s long polling (both the home PC and the cloud worker),
+default encryption. Retries: a failure before the third receive leaves the job `queued` ("Attempt n/3
+failed, will retry"); the third goes to the bin. The inbox is read by the home PC first. **Teardown:** the tray lifts to
 show three counters (visible · in flight · delayed, the same three the idle timer reads) and the
 redrive chute to its bin labelled "after 3 tries". Facts: `terraform/modules/sqs/main.tf`.
 
@@ -221,8 +232,9 @@ Facts: `k8s/decision_service/deployment.yaml`, `services/ai_worker/worker.py:592
 Dial
 ├─ Timer: first check 10 min after boot, then every 5 min
 ├─ Four checks, all must be quiet:
-│  ├─ both queues: 0 visible, 0 in flight, 0 delayed
-│  ├─ job store: 0 live leases, 0 pending outbox
+│  ├─ queues: inbox 0 visible and 0 delayed (in-flight NOT counted with the shared ledger: an
+│  │          in-flight message with no cloud lease is the home PC working); GPU queue fully empty
+│  ├─ ledger (DynamoDB): 0 active cloud-* leases, 0 pending outbox
 │  ├─ orchestrator: 0 pending, 0 active
 │  └─ GPU group: desired 0, no instances
 ├─ Threshold: 30 min quiet
@@ -230,7 +242,7 @@ Dial
 ```
 
 **Teardown:** the dial splits into four quadrant lamps, each one of the checks. Three of the four can
-be lit from data we already have (queue counts, GPU group); the job store check needs the exporter.
+be lit from data we already have (queue counts, GPU group); the ledger check needs the planned DynamoDB poll.
 The platform's docs say the timer runs every 60 s; the unit file says 5 min (code wins).
 Facts: `services/control_plane/idle_watchdog.py:84-293`, `k3s-idle-shutdown.timer:4-6`.
 
@@ -255,15 +267,72 @@ Public copy: no CIDRs.
 - **Terminal:** Session Manager through the instance role; no key pairs, no SSH; also the deploy path
   (Run Command).
 
+## 16. Home PC (off AWS)
+
+```
+Home station
+├─ Case: outbound only, no open ports · heartbeat light                            inferred until polled
+├─ CPU side (i9)
+│  ├─ LAYA: gate < 0.35, verify ≥ 0.40, one regeneration (same as the cloud)
+│  └─ Routing: coding alias · context > 8,192 · LAYA P(needs_big) ≥ 0.6 (0.5 tailor_cv;
+│             job_analysis and news_summarization never ask) · 480 s budget
+├─ GPU side (RTX 4070 8 GB)
+│  ├─ Ollama llama3 8B, unloads 5 min after the last job
+│  └─ VRAM auto-pause: < 6,000 MiB free → accepting_jobs = false
+└─ Worker
+   ├─ Inbox long poll: 20 s, 1 message, 120 s visibility; never reads the GPU queue
+   ├─ Lease: 120 s, renewed with the visibility every 30 s; lost lease → stop, write nothing
+   ├─ Success order: S3 result → status → delete message → release lease
+   ├─ Forward: WAITING_GPU → GPU message → step_gpu_dispatch → POST /wake (own key) → delete → release
+   ├─ Heartbeat: PutItem every 30 s from the worker's health path; accepting_jobs = false on shutdown
+   └─ Identity: least-privilege IAM user, access key, no console
+```
+
+Facts: platform `docs/home-node-contract.md` §§1–9, `terraform/dev/home_worker.tf`; Home-node `README.md`,
+`config/routing.yaml`. The PC's host name and the IAM user's name are never shown.
+
+## 17. Ledger: DynamoDB
+
+```
+Cabinet (one table, pk + sk, on-demand)
+├─ Job record   JOB#id / META             status, current step, lease owner + expiry, refs
+├─ Step         JOB#id / STEP#step#NNN    one per attempt
+├─ Idempotency  IDEMP#key                 same app → same job; other app → 409
+├─ Outbox       OUTBOX / EVENT#id         GPU dispatch, replayed after a crash
+├─ Heartbeat    HEARTBEAT / node          last_seen, accepting_jobs, capabilities; TTL 1 day
+├─ Lease rule   claim if: record exists AND (no owner OR expired OR already mine)
+│               120 s workflow / 180 s GPU, renewed every 30 s; owners home-* / cloud-*
+├─ Expiry       30 days (TTL)
+├─ Index gsi1   recent jobs, newest first; the idle timer counts cloud leases with it
+└─ Billing      on-demand, no PITR, AWS-owned key: cents a month
+```
+
+The teardown shows key shapes in words only; the published site never carries `JOB#`/`HEARTBEAT` strings
+(the redaction scanner blocks them in telemetry). Facts: `services/common/dynamodb_job_store.py`,
+`terraform/modules/dynamodb/main.tf`.
+
+## 18. Alarm bells: CloudWatch queue-age alarms
+
+| Bell | Metric | Threshold | Action |
+| --- | --- | --- | --- |
+| Inbox | ApproximateAgeOfOldestMessage, Maximum, 60 s, 1 period | ≥ 600 s | Invoke the wake Lambda directly (no SNS) |
+| GPU tray | as above | ≥ 300 s | as above |
+
+Missing data is not breaching; actions fire on state changes; the Lambda wakes the tower whatever the
+heartbeat says. The dashboard's gauge is inferred from the oldest ticket (the metric is not polled).
+Facts: `terraform/modules/serverless_wake/main.tf` (`queue_age_wake`), `terraform/dev/variables.tf`.
+
 ---
 
 ## Mismatches found in the dashboard's own copy
 
 | Where | Says | Platform code says |
 | --- | --- | --- |
-| `components.ts` gateway | Four routes | One `$default` route; the Lambda routes paths |
-| `component-spec.md` "Not yet covered" | Wake API has no authoriser | True at the gateway; the Lambda checks a shared token |
-| `components.ts` pods | Orchestrator, worker, LiteLLM | Also the job store (SQLite on the host), and LAYA is a pod too |
+| `components.ts` gateway | Four routes | Fixed 2026-12-11: `$default` plus two read routes and the proxy; the Lambda splits `$default` |
+| `component-spec.md` "Not yet covered" | Wake API has no authoriser | Fixed 2026-12-11: per-app keys, checked inside the Lambda |
+| `components.ts` pods | Orchestrator, worker, LiteLLM | LAYA is a pod too; job state is now in DynamoDB, not SQLite |
+| Lambda, queues | 128 KB offload, 2 s long poll | Fixed 2026-12-11: 64 KB, 20 s |
+| Idle timer, pre-warm | All leases count; pre-warm always wakes | Fixed 2026-12-11: cloud leases only; pre-warm skipped while the home PC is online |
 
 ## Not shown in the teardown
 

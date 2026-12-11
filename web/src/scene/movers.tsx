@@ -32,6 +32,7 @@ function Ticket({ job }: { job: JobView }) {
   const stamp = useRef<THREE.MeshBasicMaterial>(null);
   const pips = useRef<(THREE.Mesh | null)[]>([]);
   const band = useRef<THREE.Mesh>(null);
+  const tag = useRef<THREE.Mesh>(null);
   useFrame((_, dt) => {
     const m = g.current;
     if (!m) return;
@@ -44,6 +45,12 @@ function Ticket({ job }: { job: JobView }) {
     stamp.current?.color.set(STAMP[marks.tone]);
     pips.current.forEach((p, i) => p && (p.visible = i < marks.pips));
     if (band.current) band.current.visible = marks.held;
+    // Lease tag: clipped on while the ledger shows a lease, warm for the home PC, aqua for the cloud.
+    const lease = w.jobs[job.id]?.lease;
+    if (tag.current) {
+      tag.current.visible = !!lease && t >= lease.at;
+      if (lease) (tag.current.material as THREE.MeshBasicMaterial).color.set(lease.owner === "home" ? C.home : C.aqua);
+    }
     q.setFromUnitVectors(Yv, upV.set(...pose.up));
     const { playing, mode } = useDashboard.getState();
     // While playing, follow the pose closely (this also smooths a slot change in a queue).
@@ -76,6 +83,10 @@ function Ticket({ job }: { job: JobView }) {
           <meshBasicMaterial color={C.amber} toneMapped={false} />
         </mesh>
       ))}
+      <mesh ref={tag} visible={false} position={[-0.3, 0.07, 0.2]}>
+        <boxGeometry args={[0.14, 0.05, 0.2]} />
+        <meshBasicMaterial color={C.home} toneMapped={false} />
+      </mesh>
       {/* Held by the worker: a claim band across the ticket instead of the ticket floating. */}
       <mesh ref={band} visible={false} position={[-0.12, 0.065, 0]}>
         <boxGeometry args={[0.09, 0.04, 0.56]} />

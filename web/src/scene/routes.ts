@@ -135,9 +135,14 @@ const BELT_NODES = {
   // Across the network bridge to the cassette's input dock.
   core: [4.75, 0.51, -4.6],
   cJ: [4.75, 0.51, -2.75],
+  // Off platform C's west edge, down a straight ramp, then south into the tray's north wall.
   gqRampTop: [3.45, 0.51, -2.75],
-  gqRampFoot: [3.0, 0.11, -1.95],
-  gqNorth: [3.0, 0.19, -1.5],
+  gqRampFoot: [2.6, 0.11, -2.75],
+  gqNorthOut: [2.6, 0.11, -1.75],
+  gqNorth: [2.6, 0.19, -1.5],
+  // Off platform A's east edge, down a straight ramp, then south and in at the tray's west wall.
+  aDown: [0.6, 0.11, -1.9],
+  aCorner: [0.6, 0.11, -0.8],
   // GPU queue: in at the west wall, head at the east end.
   gqIn: [0.95, 0.19, -0.8],
   gqTail: [1.36, 0.19, -0.8],
@@ -156,6 +161,35 @@ const BELT_NODES = {
   workflowDlq: [-3.05, 0.19, 1.6],
   gqEast: [3.5, 0.19, -0.8],
   gpuDlq: [4.15, 0.19, -0.8],
+  // ---- Home PC (off AWS) ----
+  // Out of the inbox's east wall, along the front of the desk, over the results trunk on a
+  // small bridge, and off the desk's right edge to the home station's bench. Two-way: a failed
+  // attempt rides back to the inbox, and a job the cloud takes over rides back toward the tower.
+  wfEast: [0.3, 0.19, 1.6],
+  hmA: [0.75, 0.11, 1.6],
+  hmUpW: [4.25, 0.11, 1.6],
+  hmTopW: [4.9, 0.6, 1.6],
+  hmTopE: [5.5, 0.6, 1.6],
+  hmDownE: [6.15, 0.11, 1.6],
+  hmEdge: [14.2, 0.11, 1.6],
+  // The bench: intake, the LAYA slot (CPU) and the model slot (GPU).
+  home: [14.95, 0.31, 1.6],
+  homeLaya: [16.15, 0.31, 1.6],
+  homeModel: [17.45, 0.31, 1.6],
+  // Results: off the bench, back across to the archive's east lip.
+  hrS: [16.15, 0.11, 2.5],
+  hrB: [16.15, 0.11, 4.2],
+  hrW: [11.0, 0.11, 4.2],
+  crateTopE: [9.85, 0.95, 4.2],
+  crateLipE: [9.15, 0.95, 4.2],
+  // Forwards (needs_big): off the bench's back, up a ramp onto a raised lane on posts that runs
+  // back above the front of the desk, then down a chute over the results trunk, in through the
+  // GPU tray's south wall.
+  hfN: [16.15, 0.11, 0.95],
+  hfFoot: [14.6, 0.11, 0.95],
+  hfTop: [12.8, 1.3, 0.95],
+  hfEnd: [2.6, 1.3, 0.95],
+  gqSouth: [2.6, 0.19, -0.3],
 } satisfies Record<string, P3>;
 
 export type BeltNode = keyof typeof BELT_NODES;
@@ -194,11 +228,14 @@ export const BELT_EDGES = [
   b("core", "cJ", "belt", true),
   b("cJ", "gqRampTop", "belt", true),
   b("gqRampTop", "gqRampFoot", "belt", true),
-  b("gqRampFoot", "gqNorth", "belt", true),
-  b("gqNorth", "gpuQueue", "belt", true),
+  b("gqRampFoot", "gqNorthOut", "belt", true),
+  b("gqNorthOut", "gqNorth", "belt", true),
+  b("gqNorth", "gpuQueue", "none", true),
   b("aIn", "aD", "belt", true),
   b("aD", "aE", "belt", true),
-  b("aE", "gqIn", "belt"),
+  b("aE", "aDown", "belt"),
+  b("aDown", "aCorner", "belt"),
+  b("aCorner", "gqIn", "belt"),
   b("gqIn", "gqTail", "belt"),
   b("gqTail", "gpuQueue", "belt"),
   b("aD", "downTop", "belt"),
@@ -214,6 +251,29 @@ export const BELT_EDGES = [
   b("wfWest", "workflowDlq", "chute", true),
   b("gpuQueue", "gqEast", "chute", true),
   b("gqEast", "gpuDlq", "chute", true),
+  // Home PC.
+  b("workflow", "wfEast", "none", true),
+  b("wfEast", "hmA", "belt", true),
+  b("hmA", "hmUpW", "belt", true),
+  b("hmUpW", "hmTopW", "belt", true),
+  b("hmTopW", "hmTopE", "belt", true),
+  b("hmTopE", "hmDownE", "belt", true),
+  b("hmDownE", "hmEdge", "belt", true),
+  b("hmEdge", "home", "belt", true),
+  b("home", "homeLaya", "belt", true),
+  b("homeLaya", "homeModel", "belt", true),
+  b("homeLaya", "hrS", "belt"),
+  b("hrS", "hrB", "belt"),
+  b("hrB", "hrW", "belt"),
+  b("hrW", "crateTopE", "belt"),
+  b("crateTopE", "crateLipE", "chute"),
+  b("crateLipE", "crate", "drop"),
+  b("homeLaya", "hfN", "belt"),
+  b("hfN", "hfFoot", "belt"),
+  b("hfFoot", "hfTop", "belt"),
+  b("hfTop", "hfEnd", "belt"),
+  b("hfEnd", "gqSouth", "chute"),
+  b("gqSouth", "gpuQueue", "none"),
 ] as const;
 
 export const BELTS = makeGraph<BeltNode>(BELT_NODES, BELT_EDGES);
@@ -230,11 +290,9 @@ export const LOCATION_NODE: Record<JobLocation, BeltNode> = {
   crate: "crate",
   workflowDlq: "workflowDlq",
   gpuDlq: "gpuDlq",
-  // Placeholder until the home station is built on the desk (plan Phase 3): no sample or
-  // live source emits home locations before then.
-  home: "workflow",
-  homeLaya: "workflow",
-  homeModel: "workflow",
+  home: "home",
+  homeLaya: "homeLaya",
+  homeModel: "homeModel",
 };
 
 /** Where every ticket's first move starts: inside the front door's base. */
@@ -305,12 +363,30 @@ const CABLE_NODES = {
   // Along the top of the capacity arm's rail, from the tower mast to the carriage's home in the bay.
   armTop: [-5.5, 4.68, -4.6],
   armBay: [11.5, 4.68, -4.6],
+  // Home PC's rail: from the PC, round the mat's east edge, along the front of the desk past the
+  // ledger to the wake switch. Carries its heartbeat (to the ledger) and its POST /wake.
+  homePc: [17.7, 0.5, -0.2],
+  hpFoot: [18.35, 0.03, -0.2],
+  hpS: [18.35, 0.03, 5.6],
+  ldJ: [-1.0, 0.03, 5.6],
+  ldFoot: [-1.0, 0.03, 5.95],
+  ledger: [-1.0, 0.3, 6.4],
+  lmSE: [-2.2, 0.03, 5.6],
+  // Alarm bells to the wake switch (the alarm invokes the Lambda directly).
+  // The GPU tray's bell stands past its dead-letter bin and ties into the stop guard's cable,
+  // which already runs from the wake switch.
+  gBell: [5.15, 0.3, -0.8],
+  gBellFoot: [5.15, 0.03, -0.45],
+  grdM: [5.9, 0.03, -0.45],
+  wBell: [0.7, 0.3, 2.6],
+  wBellFoot: [0.7, 0.03, 2.95],
+  wBellJ: [0.7, 0.03, 4.45],
 } satisfies Record<string, P3>;
 
 export type CableNode = keyof typeof CABLE_NODES;
 
 /** Which power a cable shows at rest. Hidden runs are inside an object and never drawn. */
-export type CableLine = "net" | "cp" | "gpu" | "guard" | "ops" | "arm" | "hidden";
+export type CableLine = "net" | "cp" | "gpu" | "guard" | "ops" | "arm" | "home" | "alarm" | "hidden";
 
 const c = (from: CableNode, to: CableNode, line: CableLine) => ({ from, to, line, bi: true });
 
@@ -347,7 +423,8 @@ export const CABLE_EDGES = [
   c("gpuEast", "drive", "gpu"),
   c("gqSensor", "keda", "ops"),
   c("lmEast", "grdB", "guard"),
-  c("grdB", "grdC", "guard"),
+  c("grdB", "grdM", "guard"),
+  c("grdM", "grdC", "guard"),
   c("grdC", "grdCu", "guard"),
   c("grdCu", "grdD", "guard"),
   c("grdD", "grdE", "guard"),
@@ -365,6 +442,18 @@ export const CABLE_EDGES = [
   c("ssmD", "wdJ", "ops"),
   c("tower", "armTop", "hidden"),
   c("armTop", "armBay", "arm"),
+  c("homePc", "hpFoot", "hidden"),
+  c("hpFoot", "hpS", "home"),
+  c("hpS", "ldJ", "home"),
+  c("ldJ", "lmSE", "home"),
+  c("lmSE", "lmEast", "home"),
+  c("ldJ", "ldFoot", "home"),
+  c("ldFoot", "ledger", "hidden"),
+  c("gBell", "gBellFoot", "hidden"),
+  c("gBellFoot", "grdM", "alarm"),
+  c("wBell", "wBellFoot", "hidden"),
+  c("wBellFoot", "wBellJ", "alarm"),
+  c("wBellJ", "lmBackE", "alarm"),
 ] as const;
 
 export const CABLES = makeGraph<CableNode>(CABLE_NODES, CABLE_EDGES);

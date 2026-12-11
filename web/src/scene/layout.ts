@@ -31,14 +31,14 @@ export const POS: Record<ObjectId, [number, number, number]> = {
   guard: [6.6, PLATFORM_Y, -3.4],
   modelVolume: [9.4, PLATFORM_Y, -4.4],
   vllm: [6.6, PLATFORM_Y + 1.2, -4.6],
-  // Provisional: where the home station, ledger and alarm bells will stand. They are built
-  // in the desk phase; until then selecting them frames the empty spot.
-  homeNode: [9.4, 0, 10],
-  homeLaya: [8.2, 0, 10.6],
-  homeModel: [10.6, 0, 10.6],
-  ledger: [-3, 0, 6.6],
-  workflowAlarm: [-1, 0, 2.6],
-  gpuAlarm: [2.2, 0, 0.2],
+  // Off the desk's right edge, on its own mat (HOME_MAT). The tower is the home PC; the two
+  // slots on its bench mirror the cloud's scanner gate and model core.
+  homeNode: [17.7, 0, -0.2],
+  homeLaya: [16.15, 0, 1.6],
+  homeModel: [17.45, 0, 1.6],
+  ledger: [-1.0, 0, 6.4],
+  workflowAlarm: [0.7, 0, 2.6],
+  gpuAlarm: [5.15, 0, -0.8],
 };
 
 export const PLATFORMS = {
@@ -46,6 +46,9 @@ export const PLATFORMS = {
   // Zone C runs to the desk edge to hold the capacity bay at its far end.
   c: { center: [8.15, 0, -4.4] as [number, number, number], size: [9.5, PLATFORM_Y, 6.4] as [number, number, number], zone: "eu-north-1c" },
 };
+
+/** The home station's mat, beside the desk (the desk spans x -13..13). */
+export const HOME_MAT = { center: [16.1, 0, 2.35] as [number, number, number], size: [5, 0.12, 7.1] as [number, number, number] };
 
 /** Where tickets rest for each job location: their node on the belts (routes.ts). */
 export const ANCHOR = Object.fromEntries(

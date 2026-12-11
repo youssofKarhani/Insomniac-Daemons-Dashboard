@@ -10,7 +10,7 @@ An interactive isometric dashboard of the scale-to-zero AI platform on AWS ("My 
 Static site, no AWS connection yet. Everything moving on screen comes from **sample traces** generated from the platform's real configuration timings (`web/src/model/timings.ts`). The UI labels them as samples.
 
 - **Live**: shows the platform asleep and says telemetry is not connected yet.
-- **Replay**: 7 sample runs (cold GPU job, LAYA reject, decision-only, verification failure, retries to DLQ, pre-warm with no work, warm second job), with timeline, speed, stepping and captions.
+- **Replay**: 14 sample runs, with timeline, speed, stepping and captions. Home-primary: home PC handles it, home forwards a big job, home PC offline, home PC paused, home stalls and the alarm rescues, pre-warm skipped, retries stay queued. Cloud fallback (each opens with a stale heartbeat): cold GPU job, LAYA reject, decision-only, verification failure, retries to DLQ, pre-warm with no work, warm second job.
 - **Explore**: click or Tab through any object for a plain-language and an engineering explanation.
 
 ## Run
@@ -89,7 +89,7 @@ foreach ($n in (terraform output -json ingest_secret_params | ConvertFrom-Json))
 
 - `telemetry/twin/ingest.py`: ingest Lambda (signed exporter batches, wake Lambda log lines). Deployed.
 - Wake Lambda log subscription (five fixed phrases). Deployed.
-- Guided tour: 13 stops through a sample cold start and a LAYA rejection, from the front door to the asleep floor in the ledger (`web/src/content/tour.ts`). Works offline, labelled SAMPLE, respects reduced motion.
+- Guided tour: 19 stops: a job the home PC handles while AWS sleeps, a forward to the GPU, the cloud's cold start and a LAYA rejection, the alarm safety net, and the asleep floor in the ledger (`web/src/content/tour.ts`). Works offline, labelled SAMPLE, respects reduced motion.
 - 2D view: an SVG schematic from the same world state, chosen automatically without WebGL and offered as a toggle (`web/src/ui/Schematic.tsx`). State is written as text as well as colour.
 - `exporter/`: read-only in-cluster exporter for job steps and pod, KEDA, vLLM and autoscaler state. Built and tested; the owner deploys it, see [exporter/README.md](exporter/README.md).
 - Spec and as-built notes: [docs/phase-d-spec.md](docs/phase-d-spec.md).

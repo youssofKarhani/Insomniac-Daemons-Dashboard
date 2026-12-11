@@ -18,7 +18,7 @@ const MIN_HOP_MS = 500;
  * Shortest stay at a station before the ticket may leave, so its work is seen: LAYA scans it,
  * the worker takes it. Events there can be 0.4 s apart, faster than any belt.
  */
-const DWELL: Partial<Record<JobLocation, number>> = { laya: 900, worker: 500 };
+const DWELL: Partial<Record<JobLocation, number>> = { laya: 900, worker: 500, home: 500, homeLaya: 900 };
 
 export interface Run {
   route: Route;

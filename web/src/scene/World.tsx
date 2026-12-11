@@ -37,9 +37,11 @@ import {
   WorkflowDlq,
   WorkflowQueue,
 } from "./objects";
+import { DecisionNote, ForwardLanePosts, GpuAlarm, HomeLayaSlot, HomeMat, HomeModelSlot, HomePc, Ledger, PrewarmSkippedNote, WorkflowAlarm } from "./home";
 
 const AXIS = new THREE.Vector3(0, 1, 0);
-const HOME_TARGET = new THREE.Vector3(0, 0, 0);
+// The desk plus the home station off its right edge.
+const HOME_TARGET = new THREE.Vector3(2.4, 0, 0.6);
 
 function deskToWorld(p: [number, number, number]) {
   return new THREE.Vector3(...p).applyAxisAngle(AXIS, DESK_ROTATION);
@@ -77,7 +79,7 @@ function CameraRig() {
   // The desk's isometric footprint is about 31 x 22 world units; leave room for the overlays.
   // On phones the desk is cropped slightly at the sides so objects stay tappable.
   const baseZoom = useMemo(
-    () => (size.width < 760 ? Math.max(9, size.width / 26) : Math.max(9, Math.min(size.width / 36, size.height / 27))),
+    () => (size.width < 760 ? Math.max(9, size.width / 29) : Math.max(9, Math.min(size.width / 40, size.height / 28))),
     [size.width, size.height],
   );
   const zoomTarget = useRef(baseZoom);
@@ -166,7 +168,7 @@ export function World() {
       <OrbitControls
         makeDefault
         enableDamping
-        target={[0, 0, 0]}
+        target={[2.4, 0, 0.6]}
         minPolarAngle={0.55}
         maxPolarAngle={1.2}
         minAzimuthAngle={Math.PI / 4 - 0.5}
@@ -201,6 +203,16 @@ export function World() {
         <VllmHandle />
         <Guard />
         <ModelVolume />
+        <HomeMat />
+        <ForwardLanePosts />
+        <HomePc />
+        <HomeLayaSlot />
+        <HomeModelSlot />
+        <Ledger />
+        <WorkflowAlarm />
+        <GpuAlarm />
+        <DecisionNote />
+        <PrewarmSkippedNote />
         <Tickets />
         <Signals />
       </group>

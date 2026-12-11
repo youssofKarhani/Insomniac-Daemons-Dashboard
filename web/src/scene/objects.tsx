@@ -95,7 +95,8 @@ export function Clock() {
   );
 }
 
-const ROUTES = ["/jobs", "/wake", "/status", "/health"];
+// The catch-all route's four paths, then the two job-read routes (answered from the ledger).
+const ROUTES = ["/jobs", "/wake", "/status", "/health", "/jobs/{id}", "/jobs/{id}/result"];
 
 export function Gateway() {
   const p: Num = () => managed(flash(W().pulses.gateway, W().t, 1800));
@@ -107,6 +108,15 @@ export function Gateway() {
       <Block size={[2.15, 0.45, 0.55]} position={[0, 2.85, 0]} power={p} />
       <Bolt position={[-1.0, 0.42, 0.81]} />
       <Bolt position={[1.0, 0.42, 0.81]} />
+      {/* Key badge: every route but /health needs a per-app key, checked inside the wake switch. */}
+      <mesh position={[0.55, 2.85, 0.285]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.09, 0.03, 8, 16]} />
+        <meshBasicMaterial color={C.amber} />
+      </mesh>
+      <mesh position={[0.74, 2.85, 0.285]}>
+        <boxGeometry args={[0.22, 0.05, 0.03]} />
+        <meshBasicMaterial color={C.amber} />
+      </mesh>
       {/* Slot the job ticket rises out of. */}
       <mesh position={[0, 0.752, 0]}>
         <boxGeometry args={[0.9, 0.004, 0.62]} />
@@ -115,8 +125,9 @@ export function Gateway() {
       {ROUTES.map((r, i) => (
         <Lamp
           key={r}
-          position={[-0.85, 2.3 - i * 0.24, 0.235]}
-          size={[0.24, 0.1, 0.03]}
+          position={[-0.85, 2.4 - i * 0.17, 0.235]}
+          size={[0.24, 0.08, 0.03]}
+          color={i >= 4 ? C.home : C.aqua}
           on={() => {
             const w = W();
             return w.pulses.route === r ? flash(w.pulses.gateway, w.t, 2200) : 0.15;
@@ -264,13 +275,15 @@ export function WorkflowQueue() {
   };
   return (
     <Pickable id="workflowQueue" position={POS.workflowQueue} labelAt={[0, 0, 1.25]} footprint={[2.6, 1.4]}>
-      {/* In at the tail (south), out at the head (north) to the worker, west to dead letters. */}
+      {/* In at the tail (south), out at the head (north) to the worker, west to dead letters,
+          east to the home PC (two-way: retries ride back in). */}
       <Tray
         power={p}
         openings={[
           { side: "s", at: 0.84 },
           { side: "n", at: -0.8 },
           { side: "w", at: 0 },
+          { side: "e", at: 0 },
         ]}
       />
     </Pickable>
@@ -284,14 +297,16 @@ export function GpuQueue() {
   };
   return (
     <Pickable id="gpuQueue" position={POS.gpuQueue} labelAt={[-0.4, 0, 1.25]} footprint={[2.6, 1.4]}>
-      {/* In at the tail (west), out at the head (north) to the GPU, east to dead letters. */}
+      {/* In at the tail (west), out at the head (north) to the GPU, east to dead letters,
+          and in from the south: jobs the home PC forwards, down the chute from the raised lane. */}
       <Tray
         power={p}
         trim={C.violet}
         openings={[
           { side: "w", at: 0 },
-          { side: "n", at: 0.8 },
+          { side: "n", at: 0.4 },
           { side: "e", at: 0 },
+          { side: "s", at: 0.4 },
         ]}
       />
     </Pickable>

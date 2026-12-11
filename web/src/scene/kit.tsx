@@ -27,6 +27,9 @@ export const C = {
   off: "#1a2250",
   ticket: "#d6d1ff",
   grey: "#7b80a8",
+  /** The home PC and its lease tags: warm, so it reads as "not AWS" next to the cool desk. */
+  home: "#ffb38a",
+  homeMat: "#2a2550",
 } as const;
 
 export type Num = () => number;

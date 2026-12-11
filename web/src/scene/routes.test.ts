@@ -24,6 +24,18 @@ const MOVES: [JobLocation | "origin", JobLocation][] = [
   ["core", "crate"],
   ["workflow", "workflowDlq"],
   ["gpuQueue", "gpuDlq"],
+  // Home PC.
+  ["workflow", "home"],
+  ["home", "homeLaya"],
+  ["homeLaya", "homeModel"],
+  ["homeModel", "homeLaya"],
+  ["homeLaya", "crate"],
+  ["homeModel", "crate"],
+  ["homeLaya", "gpuQueue"],
+  ["homeModel", "gpuQueue"],
+  ["home", "workflow"],
+  ["homeLaya", "workflow"],
+  ["homeLaya", "worker"],
 ];
 
 describe("belts", () => {
@@ -75,5 +87,38 @@ describe("cables", () => {
     // The stop guard is reached from the wake switch directly, not through the tower.
     const guard = CABLES.route("lambda", "guard");
     expect(guard.segs.some((x) => x.b === CABLES.nodes.tower)).toBe(false);
+  });
+});
+
+describe("home PC belts", () => {
+  const xs = (r: ReturnType<typeof BELTS.route>) => r.segs.flatMap((sg) => [sg.a[0], sg.b[0]]);
+
+  it("results go from the home bench to the archive without crossing back over the AWS desk", () => {
+    const r = BELTS.route(LOCATION_NODE.homeLaya, LOCATION_NODE.crate);
+    expect(Math.min(...xs(r))).toBeGreaterThanOrEqual(BELTS.nodes.crate[0] - 1e-6);
+    expect(r.segs.some((sg) => sg.a[0] === BELTS.nodes.trunkE[0] && sg.a[2] === BELTS.nodes.trunkE[2])).toBe(false);
+  });
+
+  it("forwards ride the raised lane and end in the GPU tray, never in the archive", () => {
+    const r = BELTS.route(LOCATION_NODE.homeLaya, LOCATION_NODE.gpuQueue);
+    const last = r.segs[r.segs.length - 1].b;
+    expect(last).toEqual(BELTS.nodes.gpuQueue);
+    expect(r.segs.some((sg) => sg.a[1] >= 1.29 && sg.b[1] >= 1.29)).toBe(true);
+    expect(r.segs.some((sg) => sg.b[0] === BELTS.nodes.crate[0] && sg.b[2] === BELTS.nodes.crate[2])).toBe(false);
+  });
+
+  it("the inbox belt leaves the desk to reach the home bench", () => {
+    const r = BELTS.route(LOCATION_NODE.workflow, LOCATION_NODE.home);
+    expect(Math.max(...xs(r))).toBeGreaterThan(13);
+    // It humps over the results trunk instead of running into it.
+    expect(r.segs.some((sg) => sg.a[1] > 0.5 && sg.a[0] < BELTS.nodes.trunkE[0] && sg.b[0] > BELTS.nodes.trunkE[0])).toBe(true);
+  });
+
+  it("cloud routes do not detour through the home lanes", () => {
+    const homeNodes = ["home", "homeLaya", "homeModel", "hmEdge", "hfEnd", "crateLipE"] as const;
+    for (const [from, to] of [["workflow", "worker"], ["laya", "crate"], ["laya", "gpuQueue"], ["core", "crate"], ["arch", "workflow"]] as const) {
+      const r = BELTS.route(LOCATION_NODE[from], LOCATION_NODE[to]);
+      for (const n of homeNodes) expect(r.segs.some((sg) => sg.b === BELTS.nodes[n] || String(sg.b) === String(BELTS.nodes[n])), `${from}->${to} via ${n}`).toBe(false);
+    }
   });
 });

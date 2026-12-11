@@ -9,7 +9,7 @@ const FORBIDDEN_TEXT = [/arn:aws/i, /\d{12}/, /(i|vol|subnet|vpc|sg|asg)-[0-9
 
 describe("guided tour", () => {
   it("every stop names a real scenario, object and anchor event", () => {
-    expect(TOUR.length).toBe(13);
+    expect(TOUR.length).toBe(19);
     for (const stop of TOUR) {
       expect(SCENARIOS.some((s) => s.id === stop.scenario)).toBe(true);
       if (stop.objectId) expect(OBJECT_IDS).toContain(stop.objectId);
@@ -43,6 +43,11 @@ describe("guided tour", () => {
       const ts = stopTime(stop, s.timeline.events)!;
       expect(s.history[s.history.length - 1].ts).toBeGreaterThanOrEqual(ts);
     });
+    // The home stops really leave AWS asleep.
+    const asleep = TOUR.findIndex((t) => t.title === "The cloud stays asleep");
+    useDashboard.getState().tourGo(asleep);
+    expect(useDashboard.getState().world.cp.state).toBe("stopped");
+    expect(useDashboard.getState().world.counters.byExecutor.home).toBe(1);
     // The reject stop really shows a rejection, and the GPU never woke.
     const reject = TOUR.findIndex((t) => t.scenario === "laya-reject");
     useDashboard.getState().tourGo(reject);
@@ -53,7 +58,8 @@ describe("guided tour", () => {
 
   it("with motion, plays a lead-in and pauses just after the stop's event", () => {
     useDashboard.setState({ reducedMotion: false });
-    useDashboard.getState().tourGo(6);
+    const cassette = TOUR.findIndex((t) => t.title === "The cassette arrives");
+    useDashboard.getState().tourGo(cassette);
     let s = useDashboard.getState();
     expect(s.playing).toBe(true);
     const until = s.playUntil!;
@@ -61,7 +67,7 @@ describe("guided tour", () => {
     s = useDashboard.getState();
     expect(s.playing).toBe(false);
     expect(s.play).toBe(until);
-    const ts = stopTime(TOUR[6], s.timeline.events)!;
+    const ts = stopTime(TOUR[cassette], s.timeline.events)!;
     expect(s.world.gpu.state).toBe("running");
     expect(s.now).toBeGreaterThan(ts);
     expect(TOUR_AFTER_MS).toBeGreaterThan(0);

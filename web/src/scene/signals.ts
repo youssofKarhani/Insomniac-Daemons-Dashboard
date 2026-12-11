@@ -36,6 +36,18 @@ export function pulseFor(e: DashboardEvent): PulseSpec | null {
         : { stops: ["lambda", "guard"], color: "#f2b866" };
     case "ssm.session":
       return e.data.open ? { stops: ["ssmBack", "tower"], color: "#b07cff" } : null;
+    // Home PC: each observed beat writes its card into the ledger.
+    case "home.heartbeat":
+      return e.data.online ? { stops: ["homePc", "ledger"], color: "#ffb38a" } : null;
+    // Its POST /wake after forwarding a big job, along its rail to the wake switch.
+    case "job.forwarded":
+      return { stops: ["homePc", "lambda"], color: "#ffb38a" };
+    // The wake switch glances at the ledger's heartbeat cards before deciding.
+    case "lambda.invoked":
+      return e.data.action === "skip_wake" || e.data.action === "wake" ? { stops: ["lambda", "ledger"], color: "#c3bdff" } : null;
+    // A ringing bell invokes the wake switch directly.
+    case "alarm.state":
+      return e.data.state === "ALARM" ? { stops: [e.data.queue === "gpu" ? "gBell" : "wBell", "lambda"], color: "#ff8a8a" } : null;
     default:
       return null;
   }

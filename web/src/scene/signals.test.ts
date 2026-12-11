@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DashboardEvent } from "../model/events";
 import { reduceAll } from "../model/reduce";
 import { initialState } from "../model/state";
-import { pulseWindows, signalArrival } from "./signals";
+import { pulseFor, pulseWindows, routeOf, signalArrival } from "./signals";
 import { SignalWorld, signalEvents } from "./signalWorld";
 
 const event = (kind: DashboardEvent["kind"], data: DashboardEvent["data"], ts = 1000, id: string = kind): DashboardEvent =>
@@ -60,5 +60,34 @@ describe("signal arrival timing", () => {
     const shown = new SignalWorld();
     expect(shown.at(base, events, win.get("w")!.arrive - 1).cp.state).toBe("stopped");
     expect(shown.at(base, events, win.get("w")!.arrive).cp.state).toBe("pending");
+  });
+});
+
+describe("home PC and alarm signals", () => {
+  it("connects every new pulse's stops along drawn cables", () => {
+    for (const e of [
+      event("home.heartbeat", { online: true, accepting: true, nodes: 1 }),
+      event("job.forwarded", { reason: "laya" }),
+      event("lambda.invoked", { action: "skip_wake" }),
+      event("alarm.state", { queue: "workflow", state: "ALARM" }),
+      event("alarm.state", { queue: "gpu", state: "ALARM" }),
+    ]) {
+      const spec = pulseFor(e)!;
+      expect(spec, e.kind).not.toBeNull();
+      expect(routeOf(spec.stops).len, e.kind).toBeGreaterThan(0);
+    }
+  });
+
+  it("sends nothing for a silent heartbeat, a quiet alarm or an enqueue", () => {
+    expect(pulseFor(event("home.heartbeat", { online: false }))).toBeNull();
+    expect(pulseFor(event("alarm.state", { queue: "gpu", state: "OK" }))).toBeNull();
+    expect(pulseFor(event("lambda.invoked", { action: "enqueue" }))).toBeNull();
+  });
+
+  it("wakes the tower only after the bell's signal has reached the wake switch", () => {
+    const bell = event("alarm.state", { queue: "workflow", state: "ALARM" }, 1000, "b");
+    const wakeTower = event("cp.state", { state: "pending" }, 1010, "w");
+    const win = pulseWindows([bell, wakeTower]);
+    expect(win.get("w")!.depart).toBeGreaterThanOrEqual(win.get("b")!.arrive);
   });
 });

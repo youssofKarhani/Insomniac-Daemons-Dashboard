@@ -6,6 +6,10 @@ import { initialState } from "../model/state";
 const all = Object.values(ASSEMBLIES);
 
 describe("teardown assemblies", () => {
+  it("cover the home PC, the ledger and both alarm bells", () => {
+    for (const id of ["homeNode", "ledger", "workflowAlarm", "gpuAlarm"] as const) expect(ASSEMBLIES[id], id).toBeDefined();
+  });
+
   it("belong to scene objects", () => {
     for (const a of all) expect(OBJECT_IDS).toContain(a.id);
   });
@@ -45,5 +49,7 @@ describe("teardown assemblies", () => {
     expect(text).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
     expect(text).not.toMatch(/https?:\/\//);
     expect(text).not.toMatch(/execute-api|amazonaws\.com/);
+    // Home PC: never its host name, the worker's IAM user or the jobs table.
+    expect(text).not.toMatch(/home-worker|personal-ai|HEARTBEAT#|JOB#/i);
   });
 });
