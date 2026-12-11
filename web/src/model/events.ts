@@ -8,29 +8,37 @@ import { z } from "zod";
 export const EVENT_KINDS = [
   "ingress.request", // API Gateway received a request. data.route
   "ingress.prewarm", // EventBridge 06:55 UTC cron fired
-  "lambda.invoked", // Wake Lambda ran. data.action: enqueue | wake | status
+  "ingress.read", // GET /jobs/{id} or /jobs/{id}/result. data.route: job | result, data.count (no job id)
+  "lambda.invoked", // Wake Lambda ran. data.action: enqueue | wake | status | skip_wake (home PC online) | alarm_wake
   "job.enqueued", // data.queue: workflow | gpu
   "cp.state", // control-plane EC2 state. data.state: pending | running | stopping | stopped
   "pods.ready", // K3s pods on the control plane are serving. data.ready
-  "job.dequeued", // worker received the message. data.queue
-  "laya.gate", // LAYA triage. data.result: pass | reject | decision, data.probability
+  "job.dequeued", // worker received the message. data.queue, data.at: home | cloud (default cloud)
+  "job.leased", // DynamoDB lease on the job. data.owner: home | cloud | none (released/expired), data.queue
+  "job.forwarded", // home PC sent a needs_big job to the GPU queue. data.reason: alias | context | laya (optional)
+  "laya.gate", // LAYA triage. data.result: pass | reject | decision, data.probability, data.at
   "keda.scale", // KEDA set vLLM replicas. data.replicas: 0 | 1
   "vllm.state", // data.state: absent | pending | loading | ready
   "asg.desired", // GPU ASG desired capacity. data.desired, data.by
   "gpu.instance", // data.state: launching | running | terminating | terminated | launch_failed, data.market
   "ebs.attached", // model cache volume. data.attached
   "node.joined", // GPU node registered with K3s. data.joined
-  "job.generate", // worker called LiteLLM -> vLLM. data.attempt
-  "laya.verify", // LAYA checked the output. data.attempt, data.passed
+  "job.generate", // generation: cloud LiteLLM -> vLLM, or home Ollama. data.attempt, data.at
+  "laya.verify", // LAYA checked the output. data.attempt, data.passed, data.at
   "job.failed", // processing error; message returns to its queue. data.queue, data.receiveCount
   "job.dlq", // message moved to a dead-letter queue. data.queue
-  "job.finished", // data.outcome: completed | rejected | needs_review | decided
+  "job.finished", // data.outcome: completed | rejected | needs_review | decided, data.executedBy: home | cloud
   "s3.result", // result object written under outputs/
   "spot.warning", // EC2 Spot interruption warning
   "watchdog.idle", // idle watchdog started (data.idle=true) or reset (false) its timer
   "guard.latch", // EventBridge stop guard: ASG launches suspended (data.locked)
   "ssm.session", // operator session open/closed. data.open
   "queue.depth", // polled counts. data.queue: workflow | gpu | workflowDlq | gpuDlq, data.visible, data.inFlight
+  // home PC heartbeat, polled. data.online: some node beat within heartbeatStaleSeconds; data.accepting: one of
+  // those has accepting_jobs != false; data.nodes: a count, never names. The wake switch treats the PC as
+  // available (skips the wake) only when online && accepting.
+  "home.heartbeat",
+  "alarm.state", // queue-age alarm. data.queue: workflow | gpu, data.state: OK | ALARM | INSUFFICIENT_DATA
 ] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];

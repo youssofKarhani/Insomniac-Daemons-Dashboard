@@ -3,7 +3,7 @@ import { SCENARIOS, buildScenario } from "../data/scenarios";
 import { parseEvents, sortEvents, type DashboardEvent } from "./events";
 import { reduce, reduceAll } from "./reduce";
 import { ReplayCursor, buildTimeline, playToSrc, srcToPlay } from "./replay";
-import { initialState, namedPerQueue, type WorldState } from "./state";
+import { initialState, isHome, namedPerQueue, type WorldState } from "./state";
 import { CONFIG, fullColdStartSampleSeconds, gpuStartSampleSeconds } from "./timings";
 
 function finalState(events: DashboardEvent[]): WorldState {
@@ -30,6 +30,9 @@ function checkInvariants(s: WorldState, e: DashboardEvent) {
       expect(s.cp.state, `${where} job ${job.id}`).toBe("running");
     }
     if (job.outcome === "completed") expect(job.verifyPassed, where).toBe(true);
+    // A ticket on the home bench never carries the cloud's lease tag, and vice versa on the tower.
+    if (isHome(job.location)) expect(job.lease?.owner, `${where} job ${job.id}`).not.toBe("cloud");
+    if (job.location === "worker" || job.location === "core") expect(job.lease?.owner, `${where} job ${job.id}`).not.toBe("home");
   }
   if (s.cp.state === "stopped") {
     expect(s.gpu.state === "running" || s.gpu.state === "launching", where).toBe(false);
@@ -89,7 +92,10 @@ describe("reducer", () => {
     for (const sc of SCENARIOS) {
       const s = finalState(buildScenario(sc.id));
       const want = { completed: 0, rejected: 0, needs_review: 0, decided: 0, dlq: 0, ...expected[sc.id] };
-      expect(s.counters, sc.id).toEqual(want);
+      const { byExecutor, ...outcomes } = s.counters;
+      expect(outcomes, sc.id).toEqual(want);
+      // Every finished (not dead-lettered) job is counted once, against the machine that finished it.
+      expect(byExecutor.home + byExecutor.cloud, sc.id).toBe(want.completed + want.rejected + want.needs_review + want.decided);
     }
   });
 

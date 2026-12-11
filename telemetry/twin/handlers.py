@@ -20,7 +20,7 @@ from . import poll as poll_mod
 from .normalize import normalize
 from .publish import live_doc, publish_costs, publish_index, publish_live, publish_run, summarize
 from .redact import clean_events
-from .runs import assign
+from .runs import assign, close_if_quiet
 from .store import Store
 
 log = logging.getLogger()
@@ -177,6 +177,12 @@ def apply_events(store: Store, meta: Dict[str, Any], events: List[Dict[str, Any]
     return closed
 
 
+def _queues_busy(meta: Dict[str, Any]) -> bool:
+    """Work still waiting or in flight in the main queues, as of the last poll."""
+    queues = (meta.get("poll") or {}).get("queues") or {}
+    return any((q or {}).get("visible", 0) + (q or {}).get("inFlight", 0) > 0 for n, q in queues.items() if n in ("workflow", "gpu"))
+
+
 def publish_all(store: Store, s3: Any, bucket: str, meta: Dict[str, Any], closed: List[str], now_ms: int) -> None:
     for rid in closed:
         last = meta.get("lastRun") or {}
@@ -221,6 +227,11 @@ def handle(event: Dict[str, Any], env: Env, clients: Clients, store: Store, now_
         return {"stored": 0}
 
     closed = apply_events(store, meta, events)
+    new_meta, quiet = close_if_quiet(meta, now, _queues_busy(meta))
+    if quiet:
+        meta.clear()
+        meta.update(new_meta)
+        closed.append(quiet)
     publish_all(store, clients.s3, env.bucket, meta, closed, now)
     store.put_meta(meta)
     return {"stored": len(events), "closed": closed}

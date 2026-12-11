@@ -17,6 +17,12 @@ Code that implements it:
 Checked against the live account on 2026-11-18: control plane `t3.medium`, GPU group 0–1 `g5.xlarge`,
 one 50 GB gp3 model-cache volume, four queues present.
 
+**Since 2026-12-10 the home PC is the primary worker** (platform `main`, PRs #1 and #2; read from
+`docs/home-node-contract.md`, `services/wake_lambda/`, `services/ai_worker/worker.py`,
+`services/control_plane/idle_watchdog.py` and `terraform/`). AWS compute starts only when the PC is offline
+or paused, when it forwards a `needs_big` job, at a pre-warm with the PC offline, or when a queue-age alarm
+rings. DynamoDB holds job state, leases and heartbeats. Plan and status: [home-primary-plan.md](home-primary-plan.md).
+
 ## Rules that apply to every object
 
 1. **Animation follows events.** An object changes only when `reduce()` applies an event. Live and
@@ -27,7 +33,10 @@ one 50 GB gp3 model-cache volume, four queues present.
    so in the inspector. Sample runs (labelled SAMPLE) may animate them.
 4. **Idempotent and order-tolerant.** Events are applied by id once, sorted by source time.
 5. **Public-safe.** Published files contain only allowlisted event data; a scanner rejects ARNs,
-   12-digit numbers, resource ids, IPs and URLs (`assert_public_safe`).
+   12-digit numbers, resource ids, IPs, URLs, job UUIDs, lease owner ids (`home-…`/`cloud-…`), `executed_by`
+   values, the home worker's IAM user, the jobs table name, job-table keys (`JOB#`, `STEP#`, `HEARTBEAT`, …)
+   and run-time deny words such as the home PC's host name, which is never committed (`assert_public_safe`).
+   The home PC is published as "home PC" and as counts only.
 6. **Health.** `live.json` carries `generatedAt`. Older than 3 minutes shows "telemetry stale", never
    "asleep".
 
@@ -41,6 +50,10 @@ one 50 GB gp3 model-cache volume, four queues present.
 | Model-cache volume attachment | `DescribeVolumes` by Name tag every minute | Up to about 75 s |
 | Catch-up for missed EC2 events | Same 1-minute poll | Up to about 75 s |
 | Pre-warm, accepted jobs, wake, stop guard | Wake Lambda log subscription to the ingest Lambda (five fixed phrases) | Seconds |
+| Wake decision (skip while home online), alarm wake | *Planned (Phase 6):* two more fixed phrases on the same subscription (`Home node online`, `CloudWatch alarm`); only the yes/no and the queue are kept | Seconds |
+| Home PC heartbeat | *Planned (Phase 6):* DynamoDB Query `pk=HEARTBEAT` in the 1-minute poll; online, accepting, node count | Up to about 2.5 min (90 s stale rule + poll) |
+| Job steps, leases, executor | *Planned (Phase 6):* DynamoDB Query on `gsi1` (recent jobs, named attributes only) plus step items of changed jobs, in the 1-minute poll; events keep the source timestamps | Up to about 75 s |
+| Queue-age alarm state | *Planned (Phase 6):* EventBridge "CloudWatch Alarm State Change", matched by name prefix | Seconds |
 | Pod readiness | Inferred 40 s after the tower is `running` | Not a measurement |
 | Publication | `live.json` cached 5 s at CloudFront; the page polls every 10 s | Adds up to 15 s |
 | Costs | Cost Explorer and Pricing API, daily at 06:15 UTC | Up to a day; billed data itself lags up to 24 h |
@@ -51,9 +64,16 @@ States are `WorldState` fields. "Live" says what the deployed telemetry feeds to
 
 | Object (scene) | AWS / platform | States shown | Driven by | Live | Connections drawn | Fallback |
 | --- | --- | --- | --- | --- | --- | --- |
-| Desk clock | EventBridge 06:55 pre-warm | pulse | `ingress.prewarm` | Observed, seconds (wake Lambda log) | signal to relay | Rest |
-| Arch | API Gateway HTTP API | route light pulse | `ingress.request` | Observed for accepted jobs, seconds (wake Lambda log); `/status`, `/health` not shown | ticket to relay | Rest |
-| Relay | Wake Lambda | pulse | `lambda.invoked` | Observed, seconds (its own log: enqueue, wake) | ticket to inbox, signal to tower | Rest |
+| Desk clock | EventBridge 06:55 pre-warm, skipped while the home PC is online | pulse; "skipped" | `ingress.prewarm`, then `lambda.invoked` `skip_wake` | Tick observed, seconds (wake Lambda log); skipped is inferred from the same invocation | signal to relay (stops there when skipped) | Rest |
+| Arch | API Gateway HTTP API: `$default` (`/jobs`, `/wake`, `/status`, `/health`), `GET /jobs/{id}`, `GET /jobs/{id}/result`, `/orchestrator` proxy; per-app key checked in the Lambda | route light pulse, key badge | `ingress.request`, `ingress.read` | Observed for accepted jobs, seconds (wake Lambda log); reads, `/status`, `/health` not shown (no public-safe source) | ticket to relay | Rest |
+| Relay | Wake Lambda | pulse; decision: wake, skip (home online), alarm wake | `lambda.invoked` | Observed, seconds (its own log: enqueue, wake); skip and alarm wake planned (Phase 6) | ticket to inbox, ledger glance, signal to tower | Rest |
+| Ledger cabinet | DynamoDB jobs table (on-demand) | pulse on writes; lease count | events that imply a write | Inferred (from those events) | beside the relay | Rest |
+| Lease tags | `lease_owner` on the job record (reduced to home / cloud) | tag on a ticket while leased | `job.leased` | Planned (Phase 6), observed when the poll catches the lease | on the ticket | No tag |
+| Inbox alarm bell | CloudWatch alarm, oldest workflow message ≥ 600 s | OK, ALARM, no data; age gauge | `alarm.state`; gauge from the oldest ticket | State planned (Phase 6); gauge inferred | signal to relay, then tower | OK |
+| GPU tray alarm bell | CloudWatch alarm, oldest GPU message ≥ 300 s | as above | as above | as above | as above | OK |
+| Home station | Home PC (Windows 11, RTX 4070 8 GB), off AWS | offline, online, paused, busy; heartbeat LED | `home.heartbeat`, home locations | Planned (Phase 6): heartbeat polled | belts from the inbox, to the archive and to the GPU tray; signal rail to the relay | Offline (inferred) |
+| Home LAYA slot | LAYA on the PC's CPU | triage, verify, routing | `laya.gate`, `laya.verify` with `at: home` | Planned (Phase 6), inferred from step records | on the home bench | Rest |
+| Home model slot | Ollama llama3 8B on the RTX 4070 | generating | `job.generate` with `at: home`; `job.forwarded` | Planned (Phase 6), inferred from step records; forwards observed, reason not | on the home bench; forward belt to the GPU tray | Rest |
 | Inbox tray | SQS workflow queue | tickets (named in samples, unnamed from counts in Live) | `job.*`, `queue.depth` | Observed, polled | ticket to worker | Shows last count; stale banner |
 | Inbox bin | Workflow DLQ | tickets | `job.dlq`, `queue.depth` | Observed, polled | — | As above |
 | GPU tray | SQS GPU queue | tickets | `job.*`, `queue.depth` | Observed, polled | ticket to core; KEDA watches it | As above |
@@ -62,7 +82,7 @@ States are `WorldState` fields. "Live" says what the deployed telemetry feeds to
 | Tower | EC2 + K3s control plane | stopped, pending, running, stopping | `cp.state` | Observed, seconds | hosts pods, LAYA, watchdog, autoscaler | Last known state; stale banner |
 | Roof modules | Kubernetes pods | ready / not | `pods.ready` | Inferred | — | Drawn as inferred |
 | Scanner gate | LAYA decision service | gate pass/reject/decision, verify pass/fail | `laya.gate`, `laya.verify` | Not observed (exporter) | ticket path worker, gate, GPU tray | Rest |
-| Dial | Idle watchdog | idle since | `watchdog.idle` | Not observed; its effect is the tower stopping | signal to tower | Rest |
+| Dial | Idle watchdog: waiting inbox messages, GPU queue, active `cloud-*` leases and pending outbox in the ledger; home-held messages ignored | idle since | `watchdog.idle` | Not observed; its effect is the tower stopping | signal to tower | Rest |
 | Capacity arm | Cluster Autoscaler, GPU ASG desired | desired 0/1, who set it | `asg.desired` | Observed, polled (`by: observed`) | arm tower to cradle | Last known |
 | Cradle and cassette | GPU ASG instance | none, launching, running, terminating, launch_failed; Spot warning | `gpu.instance`, `spot.warning` | Observed, seconds | cable to tower once joined | Last known |
 | Latch | EC2 stop guard | locked / open | `guard.latch` | Observed, seconds (wake Lambda log) and polled | latch on cradle | Last known |
@@ -92,6 +112,13 @@ The coder model's slot on the drive is shown as reserved, not loaded, until its 
 | KEDA poll / cooldown | 15 s / 120 s | `k8s/keda/scaledobject.yaml` |
 | Autoscaler scale-down | 2 min unneeded | Cluster Autoscaler flags |
 | Watchdog | 30 min idle | `idle_watchdog.py` |
+| Home heartbeat / stale after | 30 s / 90 s | Contract §9; `jobs_api.py` `HOME_NODE_STALE_SECONDS` |
+| Lease: workflow / GPU / renewal | 120 s / 180 s / 30 s | `worker.py` |
+| Queue-age alarms: inbox / GPU | ≥ 600 s / ≥ 300 s, 60 s period, 1 period | `terraform/dev/variables.tf`, `serverless_wake/main.tf` |
+| SQS receive wait | 20 s long polling | `services/common/config.py` |
+| Payload offload | over 64 KB to S3 | `handler.py` `PAYLOAD_OFFLOAD_BYTES` |
+| Home budget / local context | 480 s / 8192 tokens | Home-node README |
+| Run closes without a cloud wake | 15 quiet minutes with empty queues | `telemetry/twin/runs.py` `QUIET_CLOSE_MS` |
 
 ## Costs
 
@@ -113,5 +140,13 @@ Planned in [phase-d-spec.md](phase-d-spec.md).
 
 - Job identities and overlapping jobs in Live (needs the exporter; Live shows unnamed tickets from counts).
 - KEDA, LAYA, vLLM, pods: exporter, Phase D, with owner approval.
-- Gateway `/status` and `/health` calls: not logged by a fixed phrase, so not shown.
-- The wake API has no authoriser. That is a platform fix for the owner, independent of the dashboard.
+- Gateway reads (`GET /jobs/{id}`, `/result`), `/status` and `/health`: their log lines carry job ids or app
+  names, so they are not used. `ingress.read` appears in sample runs only.
+- Why the home PC forwarded a job (`alias`, `context`, `laya`): it is only in the step's private output.
+  Proposal for the owner: also write a `forward_reason` attribute on the job record (Home-node repo).
+- Who executed a job: `executed_by` is only in the S3 result. Live derives it from the lease owner and the
+  dispatch step (inferred). Proposal: an `executed_by` attribute on the job record.
+- "Pre-warm skipped" has no log line of its own; it is inferred from the invocation's lines. Proposal: log
+  `Scheduled pre-warm skipped` in `handle_scheduled_prewarm`.
+- The real queue age (`ApproximateAgeOfOldestMessage`) is not polled (about $0.86/month); the bells' gauges
+  are inferred from the oldest ticket.

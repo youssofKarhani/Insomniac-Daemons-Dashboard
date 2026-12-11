@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { OBJECT_IDS, OBJECTS, type ObjectId } from "../content/components";
 import { currentWorld, useDashboard } from "../store";
-import { layout } from "./schematicLayout";
-import { MAX_DOTS, boxKey, boxViews } from "./status";
+import { layout, links } from "./schematicLayout";
+import { MAX_DOTS, boxKey, boxViews, summaryLines } from "./status";
 
 /** Narrower than this, the districts stack in the order work flows. */
 export const TALL_BELOW_PX = 640;
@@ -27,6 +27,7 @@ export function Schematic({ tall: forceTall }: { tall?: boolean }) {
   const autoTall = useTall();
   const tall = forceTall ?? autoTall;
   const L = useMemo(() => layout(tall ? "tall" : "wide"), [tall]);
+  const paths = useMemo(() => (tall ? [] : links(L)), [L, tall]);
   // Select one short key per box: the schematic re-renders when a box's drawing
   // changes, not on every frame of playback.
   const keys = useDashboard(
@@ -35,6 +36,7 @@ export function Schematic({ tall: forceTall }: { tall?: boolean }) {
       return OBJECT_IDS.map((id) => boxKey(v[id]));
     }),
   );
+  const summary = useDashboard(useShallow((s) => summaryLines(currentWorld(s))));
   const selected = useDashboard((s) => s.selected);
   const reducedMotion = useDashboard((s) => s.reducedMotion);
   const select = useDashboard((s) => s.select);
@@ -65,6 +67,16 @@ export function Schematic({ tall: forceTall }: { tall?: boolean }) {
               {d.district.label}
             </text>
           </g>
+        ))}
+        <defs>
+          <marker id="link-head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0 L8 4 L0 8 z" />
+          </marker>
+        </defs>
+        {paths.map((p) => (
+          <path key={p.id} className={`link ${p.kind}`} d={p.d} markerEnd="url(#link-head)" aria-hidden="true">
+            <title>{p.label}</title>
+          </path>
         ))}
         {(Object.keys(L.boxes) as ObjectId[]).map((id) => {
           const b = L.boxes[id];
@@ -119,8 +131,14 @@ export function Schematic({ tall: forceTall }: { tall?: boolean }) {
           );
         })}
       </svg>
+      <ul className="schematic-summary small" aria-live="polite">
+        {summary.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
       <p className="schematic-key muted small">
-        Dots are jobs; a hollow dot is held by the worker. Dashed boxes are inferred, not observed.
+        Dots are jobs; a hollow dot is held by a worker. Dashed boxes are inferred, not observed.
+        {!tall && " Solid lines are belts between AWS and the home PC; the dashed line is its wake call."}
       </p>
     </div>
   );

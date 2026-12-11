@@ -252,3 +252,43 @@ def test_costs_error_records_code_only() -> None:
     doc = costs.build(T0, date(2026, 11, 17), FakeCe(deny=True), FakePricing(), FakeEc2(), {"gpu_type": "g5.xlarge", "cp_type": "t3.medium", "region": "eu-north-1", "gpu_az": "eu-north-1c"})
     assert doc["billed"] == {"error": "AccessDeniedException"}
     assert_public_safe(doc)
+
+
+def test_home_only_run_closes_when_quiet_and_empty() -> None:
+    from twin.runs import QUIET_CLOSE_MS
+
+    w = World()
+    w.poll(T0)
+    w.sqs.depth[Q["workflow"]] = (1, 0)
+    w.poll(T0 + 60_000)  # job waits: run opens; the tower stays asleep (home PC online)
+    w.sqs.depth[Q["workflow"]] = (0, 1)
+    w.poll(T0 + 120_000)  # the home PC holds it
+    w.poll(T0 + 120_000 + QUIET_CLOSE_MS)  # still in flight: stays open however long
+    assert w.s3.objects["live.json"]["run"]["open"] is True
+    w.sqs.depth[Q["workflow"]] = (0, 0)
+    done = T0 + 180_000 + QUIET_CLOSE_MS
+    w.poll(done)  # finished
+    w.poll(done + QUIET_CLOSE_MS - 60_000)
+    assert w.s3.objects["live.json"]["run"]["open"] is True
+    w.poll(done + QUIET_CLOSE_MS)
+    index = w.s3.objects["runs/index.json"]["runs"]
+    assert len(index) == 1
+    assert index[0]["start"] == T0 + 60_000 and index[0]["end"] == done
+    assert w.s3.objects["live.json"]["run"]["open"] is False
+    w.assert_safe()
+
+
+def test_a_run_where_the_tower_woke_closes_only_when_it_stops() -> None:
+    from twin.runs import QUIET_CLOSE_MS
+
+    w = World()
+    w.poll(T0)
+    w.sqs.depth[Q["workflow"]] = (1, 0)
+    w.poll(T0 + 60_000)
+    w.ec2.cp_state = "pending"
+    w.state_change(CP_ID, "pending", iso(T0 + 61_000), T0 + 61_000)
+    w.sqs.depth[Q["workflow"]] = (0, 0)
+    w.poll(T0 + 120_000)
+    w.poll(T0 + 120_000 + 2 * QUIET_CLOSE_MS)
+    assert w.s3.objects["live.json"]["run"]["open"] is True
+    assert "runs/index.json" not in w.s3.objects

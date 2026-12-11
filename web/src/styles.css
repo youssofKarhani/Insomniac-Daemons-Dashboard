@@ -34,6 +34,12 @@ button, select, input { font: inherit; color: inherit; }
 @media (min-width: 1100px) { .has-selection .schematic.wide { padding-right: 380px; } }
 .touring .schematic-key { visibility: hidden; }
 .schematic-key { margin: 6px 0 0; text-align: center; }
+.schematic-summary { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; justify-content: center; font-family: var(--mono); color: var(--fg); }
+.touring .schematic-summary { visibility: hidden; }
+.schematic .link { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.schematic .link.belt { stroke: var(--lav-edge); }
+.schematic .link.signal { stroke: var(--aqua); stroke-dasharray: 5 4; }
+.schematic marker path { fill: var(--lav-edge); }
 .schematic .district rect { fill: rgba(30, 40, 87, 0.55); stroke: var(--line); stroke-width: 1; }
 .schematic .district.platform rect { fill: #28336c; stroke: #4a55a0; }
 .schematic .district text { fill: var(--aqua); font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }

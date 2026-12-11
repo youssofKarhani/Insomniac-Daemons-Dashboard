@@ -230,6 +230,11 @@ export const LOCATION_NODE: Record<JobLocation, BeltNode> = {
   crate: "crate",
   workflowDlq: "workflowDlq",
   gpuDlq: "gpuDlq",
+  // Placeholder until the home station is built on the desk (plan Phase 3): no sample or
+  // live source emits home locations before then.
+  home: "workflow",
+  homeLaya: "workflow",
+  homeModel: "workflow",
 };
 
 /** Where every ticket's first move starts: inside the front door's base. */

@@ -1,5 +1,5 @@
 import { OBJECT_IDS, type ObjectId } from "../content/components";
-import type { JobView, WorldState } from "../model/state";
+import { oldestAgeMs, type JobView, type WorldState } from "../model/state";
 import { ticketsByLocation, ticketTone, type TicketTone } from "../model/tickets";
 import { LOCATION_BOX } from "./schematicLayout";
 import { CONFIG } from "../model/timings";
@@ -17,6 +17,12 @@ export interface Status {
   inferred?: boolean;
 }
 
+/** 5:30 for five and a half minutes: short enough for a schematic box. */
+function mmss(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 /** An always-on piece shows as busy for this long after it fires. */
 const PULSE_MS = 3_000;
 
@@ -26,11 +32,53 @@ export function statusOf(id: ObjectId, w: WorldState, tickets = ticketsByLocatio
   const towerUp = w.cp.state === "running";
   switch (id) {
     case "clock":
+      if (recent(w.pulses.prewarmSkipped)) return { tone: "idle", text: "Skipped (home on)", inferred: true };
       return recent(w.pulses.clock) ? { tone: "busy", text: "Firing" } : { tone: "always", text: `Next ${CONFIG.prewarmUtc} UTC` };
     case "gateway":
-      return recent(w.pulses.gateway) ? { tone: "busy", text: "Request in" } : { tone: "always", text: "Open" };
-    case "lambda":
+      if (recent(w.pulses.gateway)) return { tone: "busy", text: w.pulses.route?.startsWith("/jobs/") ? "Status read" : "Request in" };
+      return { tone: "always", text: "Open · key needed" };
+    case "lambda": {
+      const d = w.pulses.decision;
+      if (d && recent(d.at)) {
+        if (d.kind === "skip") return { tone: "idle", text: "Skip: home online" };
+        return { tone: "busy", text: d.kind === "alarm" ? "Alarm wake" : "Waking tower" };
+      }
       return recent(w.pulses.lambda) ? { tone: "busy", text: "Switching" } : { tone: "always", text: "Ready" };
+    }
+    case "homeNode": {
+      const h = w.home;
+      const inferred = h.confidence === "inferred";
+      if (h.state === "offline") return { tone: "off", text: "Offline", inferred };
+      if (h.state === "paused") return { tone: "warn", text: "Paused", inferred };
+      if (h.state === "busy") return { tone: "busy", text: "Working", inferred };
+      return { tone: "idle", text: "Online, accepting", inferred };
+    }
+    case "homeLaya": {
+      const j = Object.values(w.jobs).find((x) => x.location === "homeLaya");
+      if (j?.step === "verifying") return { tone: j.verifyPassed ? "busy" : "warn", text: j.verifyPassed ? "Answer passes" : "Answer fails" };
+      if (j) return { tone: j.gate === "reject" ? "warn" : "busy", text: j.gate === "reject" ? "Rejecting" : "Triaging" };
+      return w.home.state === "offline" ? { tone: "off", text: "Off" } : { tone: "idle", text: "Idle" };
+    }
+    case "homeModel":
+      if (n("homeModel")) return { tone: "busy", text: "Generating" };
+      return w.home.state === "offline" ? { tone: "off", text: "Off" } : { tone: "idle", text: "Idle" };
+    case "ledger": {
+      const leases = Object.values(w.jobs).filter((j) => j.lease).length;
+      if (recent(w.pulses.ledger)) return { tone: "busy", text: "Writing" };
+      return { tone: "always", text: leases ? `${leases} lease${leases === 1 ? "" : "s"} held` : "No leases" };
+    }
+    case "workflowAlarm":
+    case "gpuAlarm": {
+      const q = id === "workflowAlarm" ? "workflow" : "gpu";
+      const a = w.alarms[q];
+      if (a.state === "ALARM") return { tone: "fail", text: "Ringing", inferred: a.confidence === "inferred" };
+      if (a.state === "INSUFFICIENT_DATA") return { tone: "idle", text: "No data" };
+      const age = oldestAgeMs(w, q);
+      const limit = q === "workflow" ? CONFIG.workflowAlarmSeconds : CONFIG.gpuAlarmSeconds;
+      return age > 0
+        ? { tone: age >= limit * 500 ? "warn" : "always", text: `Age ${mmss(age)}/${mmss(limit * 1000)}`, inferred: true }
+        : { tone: "always", text: "Quiet" };
+    }
     case "ssm":
       return w.ssmOpen ? { tone: "busy", text: "Session open" } : { tone: "always", text: "No session" };
     case "vpc":
@@ -122,4 +170,24 @@ export function boxViews(w: WorldState): Record<ObjectId, BoxView> {
 export function boxKey(v: BoxView): string {
   const s = v.status;
   return `${s.tone}|${s.text}|${s.inferred ? 1 : 0}|${v.total}|${v.dots.map((d) => `${d.id}:${d.tone}:${d.held ? 1 : 0}`).join(",")}`;
+}
+
+/**
+ * The whole system's state in a few plain sentences, shown under the schematic so nothing depends
+ * on colour or on reading every box: the home PC, the tower, the GPU and the alarm bells.
+ */
+export function summaryLines(w: WorldState): string[] {
+  const h = w.home;
+  const seen = h.lastSeen !== undefined ? ` · last seen ${duration(Math.max(0, w.t - h.lastSeen))}` : "";
+  const homeText =
+    h.state === "offline" ? "offline" : h.state === "paused" ? "online, paused" : h.state === "busy" ? "online, accepting, working" : "online, accepting";
+  const tower = w.cp.state === "stopped" ? "asleep" : w.cp.state === "running" ? "awake" : w.cp.state === "pending" ? "waking" : "going to sleep";
+  const gpu = w.gpu.state === "none" ? "none" : w.gpu.state === "running" ? "running" : w.gpu.state.replace("_", " ");
+  const alarm = (q: "workflow" | "gpu") => (w.alarms[q].state === "ALARM" ? "ringing" : w.alarms[q].state === "OK" ? "OK" : "no data");
+  const inf = (yes: boolean) => (yes ? " (inferred)" : "");
+  return [
+    `Home PC: ${homeText}${seen}${inf(h.confidence === "inferred")}`,
+    `AWS tower: ${tower} · GPU: ${gpu}`,
+    `Alarms: inbox ${alarm("workflow")}, GPU queue ${alarm("gpu")}`,
+  ];
 }

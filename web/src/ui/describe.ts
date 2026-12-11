@@ -1,5 +1,5 @@
 import type { ObjectId } from "../content/components";
-import type { WorldState } from "../model/state";
+import { oldestAgeMs, type WorldState } from "../model/state";
 import { CONFIG } from "../model/timings";
 import { duration } from "./format";
 
@@ -11,9 +11,45 @@ export function describe(id: ObjectId, w: WorldState): string {
   const since = (ms: number) => duration(Math.max(0, w.t - ms));
   switch (id) {
     case "clock":
-      return `Next run at ${CONFIG.prewarmUtc} UTC.`;
+      if (w.pulses.prewarmSkipped !== undefined && w.t - w.pulses.prewarmSkipped < 60_000) return "Skipped this morning: the home PC was online (inferred).";
+      return `Next run at ${CONFIG.prewarmUtc} UTC${w.home.state === "offline" ? "" : "; skipped while the home PC is online"}.`;
+    case "homeNode": {
+      const h = w.home;
+      const seen = h.lastSeen !== undefined ? ` · last seen ${since(h.lastSeen)} ago` : "";
+      const label = h.state === "offline" ? "offline" : h.state === "paused" ? "online, paused (not accepting)" : h.state === "busy" ? "online, accepting, working on a job" : "online, accepting";
+      return `Home PC: ${label}${seen}${inferred(h.confidence === "inferred")}.`;
+    }
+    case "homeLaya": {
+      const j = Object.values(w.jobs).find((x) => x.location === "homeLaya");
+      if (!j) return w.home.state === "offline" ? "Not running (the PC is offline)." : "Idle.";
+      return j.step === "verifying" ? `Checking an answer: ${j.verifyPassed ? "pass" : "fail"}.` : `Triaging a job: ${j.gate}.`;
+    }
+    case "homeModel":
+      if (count(w, "homeModel")) return "Generating with llama3.";
+      return w.home.state === "offline" ? "Not running (the PC is offline)." : "Idle.";
+    case "ledger": {
+      const leases = Object.values(w.jobs).filter((j) => j.lease);
+      const home = leases.filter((j) => j.lease?.owner === "home").length;
+      return `Always on. ${leases.length ? `${leases.length} lease${leases.length === 1 ? "" : "s"} held (${home} home, ${leases.length - home} cloud).` : "No leases held."}`;
+    }
+    case "workflowAlarm":
+    case "gpuAlarm": {
+      const q = id === "workflowAlarm" ? "workflow" : "gpu";
+      const a = w.alarms[q];
+      const limit = q === "workflow" ? CONFIG.workflowAlarmSeconds : CONFIG.gpuAlarmSeconds;
+      const age = oldestAgeMs(w, q);
+      const state = a.state === "ALARM" ? `Ringing since ${since(a.since)} ago` : a.state === "INSUFFICIENT_DATA" ? "No data" : "OK";
+      return `${state}${inferred(a.confidence === "inferred")}. Oldest message ${duration(age)} of ${duration(limit * 1000)} (inferred).`;
+    }
+    case "lambda": {
+      const d = w.pulses.decision;
+      if (d && w.t - d.at < 60_000) {
+        if (d.kind === "skip") return "Last decision: the home PC was online, so the tower stayed asleep.";
+        return d.kind === "alarm" ? "Last decision: a queue-age alarm rang, so it woke the tower." : "Last decision: the home PC was offline, so it woke the tower.";
+      }
+      return "Always on. Costs nothing while idle.";
+    }
     case "gateway":
-    case "lambda":
     case "guard":
     case "s3":
     case "ssm":
@@ -50,7 +86,7 @@ export function describe(id: ObjectId, w: WorldState): string {
     }
     case "watchdog":
       if (w.cp.state !== "running") return "Not running.";
-      return w.watchdogIdleSince !== undefined ? `Quiet for ${since(w.watchdogIdleSince)} of 30 min.` : "Platform busy; timer reset.";
+      return w.watchdogIdleSince !== undefined ? `Quiet for ${since(w.watchdogIdleSince)} of 30 min (home PC work does not count).` : "Cloud busy; timer reset.";
     case "autoscaler":
       return w.asg.desired ? "Holding one GPU machine." : "No GPU machine requested.";
     case "gpuNode": {

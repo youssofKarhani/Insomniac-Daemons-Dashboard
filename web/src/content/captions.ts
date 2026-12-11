@@ -21,8 +21,15 @@ export function caption(e: DashboardEvent): string {
       return `A ${jobLabel(str(e, "jobType", "new"))} job arrives at the front door.`;
     case "ingress.prewarm":
       return "06:55 UTC: the morning schedule fires.";
-    case "lambda.invoked":
-      return str(e, "action") === "wake" ? "The wake switch flips." : "The wake switch files the job in the inbox.";
+    case "ingress.read":
+      return str(e, "route") === "result" ? "A client collects a result, read from the ledger without waking anything." : "A client checks a job's status in the ledger.";
+    case "lambda.invoked": {
+      const a = str(e, "action");
+      if (a === "wake") return "The wake switch flips.";
+      if (a === "skip_wake") return "The home PC is online: the wake switch leaves the tower asleep.";
+      if (a === "alarm_wake") return "The alarm bell rings: the wake switch flips.";
+      return "The wake switch files the job in the inbox.";
+    }
     case "job.enqueued":
       return str(e, "queue") === "gpu" ? "The job moves to the GPU queue." : "The job waits in the inbox.";
     case "cp.state": {
@@ -35,14 +42,26 @@ export function caption(e: DashboardEvent): string {
     case "pods.ready":
       return "Platform services are ready on the tower.";
     case "job.dequeued":
+      if (str(e, "at") === "home") return "The home PC takes the job from the inbox.";
       return str(e, "queue") === "gpu" ? "The worker holds the job while the GPU gets ready." : "The worker takes the job from the inbox.";
+    case "job.leased": {
+      const o = str(e, "owner");
+      if (o === "home") return "The home PC clips its lease tag on the job.";
+      if (o === "cloud") return "The cloud worker clips its lease tag on the job.";
+      return "The lease tag comes off the job.";
+    }
+    case "job.forwarded": {
+      const why: Record<string, string> = { alias: " (it asks for the coding model)", context: " (too long for the PC's model)", laya: " (LAYA judged it needs the big model)" };
+      return `Too big for the home PC${why[str(e, "reason")] ?? ""}: it goes to the GPU queue.`;
+    }
     case "laya.gate": {
       const r = str(e, "result");
+      const home = str(e, "at") === "home";
       // Live telemetry carries no score (it lives only in the job's private output).
       const p = typeof e.data.probability === "number" ? ` (relevance ${e.data.probability.toFixed(2)})` : "";
       if (r === "reject") return `LAYA rejects it${p}. The GPU never wakes.`;
-      if (r === "decision") return "LAYA answers this one on its own, on CPU.";
-      return `LAYA lets it through${p}.`;
+      if (r === "decision") return home ? "LAYA answers this one on its own, on the home PC's CPU." : "LAYA answers this one on its own, on CPU.";
+      return home ? `LAYA on the home PC lets it through${p}.` : `LAYA lets it through${p}.`;
     }
     case "keda.scale":
       return num(e, "replicas") > 0 ? "Work in the GPU queue: KEDA asks for a model server." : "Two quiet minutes: KEDA releases the model server.";
@@ -69,6 +88,7 @@ export function caption(e: DashboardEvent): string {
     case "node.joined":
       return "The GPU machine joins the cluster.";
     case "job.generate":
+      if (str(e, "at") === "home") return num(e, "attempt") > 1 ? `llama3 writes again on the home PC (attempt ${num(e, "attempt")}).` : "llama3 writes the answer on the home PC.";
       return num(e, "attempt") > 1 ? `Qwen writes again (attempt ${num(e, "attempt")}).` : "Qwen writes the answer.";
     case "laya.verify":
       return bool(e, "passed") ? "LAYA checks the answer: it passes." : "LAYA checks the answer: it fails.";
@@ -78,6 +98,7 @@ export function caption(e: DashboardEvent): string {
       return "Third failure: the job moves to the dead-letter bin.";
     case "job.finished": {
       const o = str(e, "outcome");
+      if (str(e, "executedBy") === "home" && (o === "completed" || o === "")) return "The home PC stores the result in the archive. No AWS compute was used.";
       if (o === "needs_review") return "Stored, marked for human review.";
       if (o === "rejected") return "Rejection stored in the archive.";
       if (o === "decided") return "Decision stored. No GPU was used.";
@@ -99,6 +120,17 @@ export function caption(e: DashboardEvent): string {
       const where = names[str(e, "queue")] ?? "queue";
       if (total === 0) return `The ${where} is empty.`;
       return `${total} message${total === 1 ? "" : "s"} in the ${where}${num(e, "inFlight") ? `, ${num(e, "inFlight")} being worked on` : ""}.`;
+    }
+    case "home.heartbeat":
+      if (!bool(e, "online")) return "The home PC's heartbeat has gone quiet: AWS takes new jobs.";
+      if (!bool(e, "accepting")) return "The home PC is paused (busy with something else): AWS takes new jobs.";
+      return "The home PC's heartbeat is fresh: it takes new jobs.";
+    case "alarm.state": {
+      const q = str(e, "queue") === "gpu" ? "GPU queue" : "inbox";
+      const st = str(e, "state");
+      if (st === "ALARM") return `The ${q} alarm rings: a message has waited too long.`;
+      if (st === "OK") return `The ${q} alarm is quiet.`;
+      return `The ${q} alarm has no data yet.`;
     }
   }
 }

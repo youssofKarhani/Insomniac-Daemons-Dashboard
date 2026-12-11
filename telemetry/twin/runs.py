@@ -1,7 +1,9 @@
-"""Groups events into runs. A run is one wake session of the control plane.
+"""Groups events into runs. A run is one burst of work on the platform.
 
 A run opens on the first sign of activity (control plane pending, or work
-appearing in a queue while asleep) and closes when the control plane stops.
+appearing in a queue while asleep). It closes when the control plane stops or,
+if the control plane never woke during the run (the home PC did the work), once
+the queues are empty and nothing has happened for QUIET_CLOSE_MS.
 Events that arrive with no open run attach to the most recent run if it ended
 recently (for example a GPU instance finishing termination), otherwise they
 open a new run.
@@ -13,6 +15,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
 ATTACH_WINDOW_MS = 30 * 60 * 1000
+# Longer than the workflow queue-age alarm (600 s), so a stalled home job is still in its run
+# when the alarm wakes the cloud.
+QUIET_CLOSE_MS = 15 * 60 * 1000
 
 
 def run_id(start_ms: int) -> str:
@@ -61,4 +66,26 @@ def assign(meta: Dict[str, Any], ev: Dict[str, Any]) -> Tuple[Optional[str], Dic
         meta["openRun"] = None
         meta["lastRun"] = {"id": rid, "start": open_run["start"], "end": ts}
         return rid, meta, rid
+    open_run = {**open_run, "last": max(ts, int(open_run.get("last") or 0))}
+    if ev["kind"] == "cp.state" and ev.get("data", {}).get("state") in ("pending", "running"):
+        open_run["cloud"] = True
+    meta["openRun"] = open_run
     return rid, meta, None
+
+
+def close_if_quiet(meta: Dict[str, Any], now_ms: int, queues_busy: bool) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Closes an open run in which the control plane never woke, once it has gone quiet.
+
+    Such a run was handled by the home PC: no "control plane stopped" will ever close it.
+    Its end is its last event. Returns (meta, id of the closed run or None).
+    """
+    open_run = meta.get("openRun")
+    if not open_run or open_run.get("cloud") or queues_busy:
+        return meta, None
+    last = int(open_run.get("last") or open_run["start"])
+    if now_ms - last < QUIET_CLOSE_MS:
+        return meta, None
+    meta = dict(meta)
+    meta["openRun"] = None
+    meta["lastRun"] = {"id": open_run["id"], "start": open_run["start"], "end": last}
+    return meta, open_run["id"]

@@ -50,6 +50,11 @@ EventBridge schedule, daily ──> Lambda costs (Cost Explorer, Pricing API) �
 - `infra/`: Terraform for the dashboard's own resources. Platform resources are only looked up by name; none are modified.
 - A *run* is one wake session of the control plane.
 - What is observed vs inferred today: control-plane and GPU instance states, queue depths, GPU group capacity and launch lock are **observed**. Pod readiness is **inferred** (40 s after the host runs). KEDA, vLLM and job identities need the in-cluster exporter (Phase D) and are not shown live.
+- **Since 2026-12-10 the home PC is the platform's primary worker** and AWS compute is the fallback (see [docs/home-primary-plan.md](docs/home-primary-plan.md)). The dashboard models it as follows:
+  - **Observed** (once Phase 6 is applied): the home PC's heartbeat (online, accepting, node count, never names), the wake switch's skip-or-wake decision, alarm state changes, lease owners as home/cloud when the poll catches them, forwards to the GPU queue.
+  - **Inferred**: "pre-warm skipped", which machine executed a job, ledger write pulses, where a job is on the home bench, the alarm bells' age gauges.
+  - **Sample-only**: status and result reads at the front door, the reason a job was forwarded, home inference durations.
+  - A run in which the tower never woke (the home PC did the work) closes after 15 quiet minutes with empty queues (in the telemetry code; live once the telemetry Lambda is redeployed).
 - Freshness depends on the source: EC2 state changes arrive in seconds; queue counts and GPU group size are polled each minute, so up to about 75 s behind. Each object's inspector says which applies.
 - Per-object contract (source, states, freshness, connections, fallback): [docs/component-spec.md](docs/component-spec.md).
 

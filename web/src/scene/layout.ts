@@ -31,6 +31,14 @@ export const POS: Record<ObjectId, [number, number, number]> = {
   guard: [6.6, PLATFORM_Y, -3.4],
   modelVolume: [9.4, PLATFORM_Y, -4.4],
   vllm: [6.6, PLATFORM_Y + 1.2, -4.6],
+  // Provisional: where the home station, ledger and alarm bells will stand. They are built
+  // in the desk phase; until then selecting them frames the empty spot.
+  homeNode: [9.4, 0, 10],
+  homeLaya: [8.2, 0, 10.6],
+  homeModel: [10.6, 0, 10.6],
+  ledger: [-3, 0, 6.6],
+  workflowAlarm: [-1, 0, 2.6],
+  gpuAlarm: [2.2, 0, 0.2],
 };
 
 export const PLATFORMS = {
