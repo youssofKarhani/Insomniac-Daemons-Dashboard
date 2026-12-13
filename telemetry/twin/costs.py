@@ -36,10 +36,19 @@ CREDIT_TYPES = ["Credit", "Refund"]
 USAGE_ONLY = {"Not": {"Dimensions": {"Key": "RECORD_TYPE", "Values": CREDIT_TYPES}}}
 
 # Cost by platform component, from usage types such as "EUN1-BoxUsage:g5.xlarge".
-COMPONENTS = ["GPU compute", "Control-plane compute", "Disks", "Disk snapshots", "Data transfer", "Other"]
+# Grouped by service and usage type: DynamoDB and S3 storage share a usage type name.
+# DynamoDB covers the platform's jobs ledger and the dashboard's own table; CloudWatch covers the
+# platform's queue-age alarms and every function's logs. Cost Explorer can't split them further
+# without cost-allocation tags.
+COMPONENTS = ["GPU compute", "Control-plane compute", "Disks", "Disk snapshots", "DynamoDB", "CloudWatch", "Data transfer", "Other"]
+USAGE_GROUP = [{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "USAGE_TYPE"}]
 
 
-def component_of(usage_type: str, gpu_type: str, cp_type: str) -> str:
+def component_of(usage_type: str, gpu_type: str, cp_type: str, service: str = "") -> str:
+    if service == "Amazon DynamoDB":
+        return "DynamoDB"
+    if service == "AmazonCloudWatch":
+        return "CloudWatch"
     u = usage_type
     if "BoxUsage" in u or "SpotUsage" in u:
         if gpu_type and u.endswith(gpu_type):
@@ -73,13 +82,13 @@ def billed(ce: Any, today: date, months: int = 6, gpu_type: str = "", cp_type: s
         Granularity="MONTHLY",
         Metrics=["UnblendedCost"],
         Filter=USAGE_ONLY,
-        GroupBy=[{"Type": "DIMENSION", "Key": "USAGE_TYPE"}],
+        GroupBy=USAGE_GROUP,
     )
     components: Dict[str, Dict[str, float]] = {}
     for r in by_usage.get("ResultsByTime", []):
         acc = components.setdefault(r["TimePeriod"]["Start"][:7], {})
         for g in r.get("Groups", []):
-            name = component_of(g["Keys"][0], gpu_type, cp_type)
+            name = component_of(g["Keys"][-1], gpu_type, cp_type, g["Keys"][0] if len(g["Keys"]) > 1 else "")
             acc[name] = acc.get(name, 0.0) + float(g["Metrics"]["UnblendedCost"]["Amount"])
 
     out_months: List[Dict[str, Any]] = []
@@ -124,13 +133,13 @@ def billed(ce: Any, today: date, months: int = 6, gpu_type: str = "", cp_type: s
         Granularity="DAILY",
         Metrics=["UnblendedCost"],
         Filter=USAGE_ONLY,
-        GroupBy=[{"Type": "DIMENSION", "Key": "USAGE_TYPE"}],
+        GroupBy=USAGE_GROUP,
     )
     per_day: Dict[str, Dict[str, float]] = {}
     for r in daily.get("ResultsByTime", []):
         acc = per_day.setdefault(r["TimePeriod"]["Start"], {})
         for g in r.get("Groups", []):
-            name = component_of(g["Keys"][0], gpu_type, cp_type)
+            name = component_of(g["Keys"][-1], gpu_type, cp_type, g["Keys"][0] if len(g["Keys"]) > 1 else "")
             acc[name] = acc.get(name, 0.0) + float(g["Metrics"]["UnblendedCost"]["Amount"])
     this_month = month_start(today).isoformat()
     days = [{"date": d, "total": round(sum(v.values()), 4)} for d, v in sorted(per_day.items()) if d >= this_month]
@@ -140,7 +149,9 @@ def billed(ce: Any, today: date, months: int = 6, gpu_type: str = "", cp_type: s
 # The floor is measured over complete days that Cost Explorer has finished billing.
 FLOOR_WINDOW_DAYS = 7
 FLOOR_LAG_DAYS = 2
-FLOOR_PARTS = ["Disks", "Disk snapshots"]
+# Billed whether the platform is awake or not. DynamoDB and CloudWatch join only when Cost Explorer
+# shows charges for them (a part with no measured cost is left out, not assumed).
+FLOOR_PARTS = ["Disks", "Disk snapshots", "DynamoDB", "CloudWatch"]
 DAYS_PER_MONTH = 30.4
 
 

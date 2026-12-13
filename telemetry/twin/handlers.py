@@ -16,11 +16,12 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from . import costs as costs_mod
+from . import jobs as jobs_mod
 from . import poll as poll_mod
 from .normalize import normalize
 from .publish import live_doc, publish_costs, publish_index, publish_live, publish_run, summarize
-from .redact import clean_events
-from .runs import assign, close_if_quiet
+from .redact import clean_events, set_deny_words
+from .runs import assign, close_if_quiet, is_opener
 from .store import Store
 
 log = logging.getLogger()
@@ -41,6 +42,11 @@ class Env:
         self.gpu_type = e.get("GPU_INSTANCE_TYPE", "g5.xlarge")
         self.gpu_az = e.get("GPU_AZ", "eu-north-1c")
         self.model_volume_name = e.get("MODEL_VOLUME_NAME", "personal-ai-model-cache-ebs-1c")
+        # Home-primary platform: the platform's jobs table (read-only), the job salt shared with the
+        # ingest Lambda, and the deny words (the home PC's host name), set by the owner in SSM.
+        self.jobs_table = e.get("JOBS_TABLE", "")
+        self.job_salt_param = e.get("JOB_SALT_PARAM", "")
+        self.deny_words_param = e.get("DENY_WORDS_PARAM", "")
 
 
 class Clients:
@@ -67,6 +73,10 @@ class Clients:
     def autoscaling(self) -> Any: return self._get("autoscaling")
     @property
     def s3(self) -> Any: return self._get("s3")
+    @property
+    def dynamodb(self) -> Any: return self._get("dynamodb")
+    @property
+    def ssm(self) -> Any: return self._get("ssm")
     @property
     def ce(self) -> Any: return self._get("ce", "us-east-1")
     @property
@@ -154,13 +164,60 @@ def read_cp_state(clients: Clients, env: Env) -> Optional[str]:
     return {"shutting-down": "stopping", "terminated": "stopped"}.get(state, state)
 
 
+UNSET = "unset"
+PARAM_TTL_S = 300
+_params: Dict[str, Any] = {}
+
+
+def read_param(clients: Clients, name: str) -> Optional[str]:
+    """SecureString parameter, cached for a few minutes. None when unset, empty or unreadable."""
+    if not name:
+        return None
+    hit = _params.get(name)
+    if hit and time.time() - hit[0] < PARAM_TTL_S:
+        return hit[1]
+    try:
+        v = clients.ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("parameter read failed: %s", type(exc).__name__)
+        return None
+    v = None if not v or v == UNSET else v
+    _params[name] = (time.time(), v)
+    return v
+
+
+def load_deny_words(clients: Clients, env: Env) -> None:
+    words = read_param(clients, env.deny_words_param)
+    set_deny_words([w for w in (words or "").split(",") if w.strip()])
+
+
+def home_events(clients: Clients, env: Env, meta: Dict[str, Any], now_ms: int, cp_state: Optional[str]) -> List[Dict[str, Any]]:
+    """Heartbeat and job events from the platform's jobs table. Nothing if it is not configured."""
+    if not env.jobs_table:
+        return []
+    ddb = clients.dynamodb
+    now_s = now_ms / 1000
+    out = jobs_mod.heartbeat_events(now_ms, meta, jobs_mod.read_heartbeat(ddb, env.jobs_table, now_s))
+    salt = read_param(clients, env.job_salt_param)
+    if not salt or len(salt) < 32:
+        return out  # without the salt no job may be published (ids would not be pseudonymous)
+    jobs = jobs_mod.read_jobs(ddb, env.jobs_table, now_s)
+    if jobs is None:
+        return out
+    stopped = (cp_state or (meta.get("cp") or {}).get("state")) in (None, "stopped")
+    out += jobs_mod.job_events(now_ms, meta, jobs, lambda raw: jobs_mod.read_steps(ddb, env.jobs_table, raw), salt.encode(), stopped)
+    return out
+
+
 # ---- core ---------------------------------------------------------------------
 
 
 def apply_events(store: Store, meta: Dict[str, Any], events: List[Dict[str, Any]]) -> List[str]:
     """Stores events in their runs and updates meta. Returns ids of runs closed."""
     closed: List[str] = []
-    for ev in sorted(clean_events(events), key=lambda e: (e["ts"], e["id"])):
+    # At equal source times (one poll reads several things at once), whatever opens a run goes first,
+    # so the rest of that poll's readings land in it.
+    for ev in sorted(clean_events(events), key=lambda e: (e["ts"], 0 if is_opener(e) else 1, e["id"])):
         if ev["kind"] == "cp.state":
             state = ev["data"].get("state")
             if (meta.get("cp") or {}).get("state") != state:
@@ -205,8 +262,9 @@ def handle(event: Dict[str, Any], env: Env, clients: Clients, store: Store, now_
     now = now_ms if now_ms is not None else int(time.time() * 1000)
     meta = store.get_meta()
     events: List[Dict[str, Any]]
+    load_deny_words(clients, env)
 
-    if event.get("source") in ("aws.ec2", "aws.autoscaling"):
+    if event.get("source") in ("aws.ec2", "aws.autoscaling", "aws.cloudwatch"):
         events = normalize(event, env.cp_instance, env.gpu_asg_prefix, lambda iid: lookup_instance(clients, env, meta, iid))
     elif event.get("twin") == "poll":
         queues = read_queues(clients, env)
@@ -215,6 +273,7 @@ def handle(event: Dict[str, Any], env: Env, clients: Clients, store: Store, now_
         attached = read_model_attached(clients, env)
         events = poll_mod.diff(now, meta, queues, asg, cp_state, attached)
         meta["poll"] = poll_mod.snapshot(queues, asg, meta.get("poll") or {}, attached)
+        events += home_events(clients, env, meta, now, cp_state)
     elif event.get("twin") == "ingest":
         # From the ingest Lambda: already reduced to dashboard events with pseudonymous job ids.
         # apply_events still runs every event through the allowlist.

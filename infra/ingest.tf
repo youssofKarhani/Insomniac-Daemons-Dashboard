@@ -110,6 +110,10 @@ locals {
     "Triggering StartInstances",
     "Scaling down GPU ASG",
     "Resumed Launch and ReplaceUnhealthy",
+    # Home-primary platform (2026-12-10): only the online true/false and the alarm queue and state
+    # are used from these lines; node names and alarm names are dropped (twin/ingest.py).
+    "Home node online",
+    "CloudWatch alarm",
   ]
 }
 

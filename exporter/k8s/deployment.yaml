@@ -17,7 +17,7 @@ spec:
         app: twin-exporter
     spec:
       serviceAccountName: twin-exporter
-      # The job store is a hostPath on the control plane, so run there.
+      # Runs beside the platform's pods on the control plane (it only talks to the API server).
       nodeSelector:
         node-role.kubernetes.io/control-plane: "true"
       tolerations:
@@ -38,8 +38,6 @@ spec:
           env:
             - name: PYTHONDONTWRITEBYTECODE
               value: "1"
-            - name: DB_PATH
-              value: /data/jobs.db
             - name: INGEST_URL
               valueFrom:
                 secretKeyRef:
@@ -66,16 +64,7 @@ spec:
             - name: code
               mountPath: /app
               readOnly: true
-            - name: job-data
-              mountPath: /data
-              readOnly: true
       volumes:
         - name: code
           configMap:
             name: twin-exporter-code
-        # The platform's job store (same path the orchestrator and worker mount). Read-only.
-        # The only reason the namespace does not enforce a Pod Security profile (see namespace.yaml).
-        - name: job-data
-          hostPath:
-            path: /var/lib/personal-ai/data
-            type: Directory

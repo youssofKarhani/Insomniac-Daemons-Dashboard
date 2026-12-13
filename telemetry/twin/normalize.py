@@ -63,6 +63,16 @@ def normalize(raw: Dict[str, Any], cp_instance_id: str, gpu_asg_prefix: str, loo
         info = lookup(detail.get("instance-id", ""))
         return [make("spot.warning", ts, src_id)] if info and info.get("gpu") else []
 
+    # Queue-age alarms (the dashboard's rule matches them by name prefix). Only the queue,
+    # taken from the name's fixed suffix, and the state are kept; the name itself is dropped.
+    if source == "aws.cloudwatch" and detail_type == "CloudWatch Alarm State Change":
+        name = str(detail.get("alarmName", ""))
+        state = str((detail.get("state") or {}).get("value", ""))
+        queue = "workflow" if name.endswith("-workflow-queue-age-wake") else "gpu" if name.endswith("-gpu-queue-age-wake") else None
+        if queue and state in ("OK", "ALARM", "INSUFFICIENT_DATA"):
+            return [make("alarm.state", ts, src_id, {"queue": queue, "state": state})]
+        return []
+
     if source == "aws.autoscaling" and detail_type == "EC2 Instance Launch Unsuccessful":
         group = detail.get("AutoScalingGroupName", "")
         if group.startswith(gpu_asg_prefix):

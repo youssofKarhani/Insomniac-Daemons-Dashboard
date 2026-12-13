@@ -32,6 +32,9 @@ export const RunSummary = z.object({
   controlPlaneSeconds: z.number(),
   gpuLaunches: z.number(),
   launchFailures: z.number(),
+  /** Jobs the home PC finished, and morning pre-warms skipped because it was online (older runs: 0). */
+  homeJobs: z.number().default(0),
+  prewarmsSkipped: z.number().default(0),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 

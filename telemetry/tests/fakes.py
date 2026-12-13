@@ -117,6 +117,10 @@ class AccessDenied(Exception):
         self.response = {"Error": {"Code": "AccessDeniedException", "Message": str(self)}}
 
 
+EC2 = "Amazon Elastic Compute Cloud - Compute"
+EC2_OTHER = "EC2 - Other"
+
+
 class FakeCe:
     def __init__(self, deny: bool = False) -> None:
         self.deny = deny
@@ -131,19 +135,19 @@ class FakeCe:
             return {"Keys": keys, "Metrics": {"UnblendedCost": {"Amount": amount, "Unit": "USD"}}}
 
         group_keys = [x["Key"] for x in kw.get("GroupBy", [])]
-        if Granularity == "MONTHLY" and group_keys == ["USAGE_TYPE"]:
+        if Granularity == "MONTHLY" and group_keys == ["SERVICE", "USAGE_TYPE"]:
             return {
                 "ResultsByTime": [
                     {
                         "TimePeriod": {"Start": "2026-10-01"},
                         "Groups": [
-                            g(["EUN1-BoxUsage:g5.xlarge"], "8.50"),
-                            g(["EUN1-BoxUsage:t3.medium"], "0.62"),
-                            g(["EUN1-EBS:VolumeUsage.gp3"], "3.90"),
-                            g(["EUN1-EBS:SnapshotUsage"], "0.30"),
+                            g([EC2, "EUN1-BoxUsage:g5.xlarge"], "8.50"),
+                            g([EC2, "EUN1-BoxUsage:t3.medium"], "0.62"),
+                            g([EC2_OTHER, "EUN1-EBS:VolumeUsage.gp3"], "3.90"),
+                            g([EC2_OTHER, "EUN1-EBS:SnapshotUsage"], "0.30"),
                         ],
                     },
-                    {"TimePeriod": {"Start": "2026-11-01"}, "Groups": [g(["EUN1-BoxUsage:g5.xlarge"], "3.5")]},
+                    {"TimePeriod": {"Start": "2026-11-01"}, "Groups": [g([EC2, "EUN1-BoxUsage:g5.xlarge"], "3.5")]},
                 ]
             }
         if Granularity == "MONTHLY":
@@ -164,9 +168,12 @@ class FakeCe:
         # DAILY by usage type: 1 Nov to 17 Nov (End is exclusive), steady storage, GPU on 14 Nov.
         out = []
         for day in range(1, 18):
-            groups = [g(["EUN1-EBS:VolumeUsage.gp3"], "0.22"), g(["EUN1-EBS:SnapshotUsage"], "0.028")]
+            groups = [g([EC2_OTHER, "EUN1-EBS:VolumeUsage.gp3"], "0.22"), g([EC2_OTHER, "EUN1-EBS:SnapshotUsage"], "0.028")]
+            # DynamoDB storage shares S3's usage type name; the service tells them apart.
+            groups.append(g(["Amazon DynamoDB", "EUN1-TimedStorage-ByteHrs"], "0.0003"))
+            groups.append(g(["Amazon Simple Storage Service", "EUN1-TimedStorage-ByteHrs"], "0.001"))
             if day == 14:
-                groups.append(g(["EUN1-BoxUsage:g5.xlarge"], "1.07"))
+                groups.append(g([EC2, "EUN1-BoxUsage:g5.xlarge"], "1.07"))
             out.append({"TimePeriod": {"Start": f"2026-11-{day:02d}"}, "Groups": groups})
         return {"ResultsByTime": out}
 

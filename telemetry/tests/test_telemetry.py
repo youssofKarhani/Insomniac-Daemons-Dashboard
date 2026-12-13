@@ -233,12 +233,12 @@ def test_costs_document() -> None:
     # Asleep floor: storage only, from the 7 complete days ending two days back (9-15 Nov).
     # A GPU day inside the window must not raise it.
     assert doc["billed"]["floor"] == {
-        "monthly": 7.54,
-        "parts": [{"name": "Disks", "monthly": 6.69}, {"name": "Disk snapshots", "monthly": 0.85}],
+        "monthly": 7.55,
+        "parts": [{"name": "Disks", "monthly": 6.69}, {"name": "Disk snapshots", "monthly": 0.85}, {"name": "DynamoDB", "monthly": 0.01}],
         "days": 7,
         "through": "2026-11-15",
     }
-    assert doc["billed"]["days"][13] == {"date": "2026-11-14", "total": 1.318}
+    assert doc["billed"]["days"][13] == {"date": "2026-11-14", "total": 1.3193}
     assert all("Filter" in c for c in ce.calls if c.get("GroupBy", [{}])[0].get("Key") != "SERVICE")
     assert doc["billed"]["months"][1]["partial"] is True
     assert doc["rates"]["gpu"] == {"instanceType": "g5.xlarge", "onDemand": 1.092, "spot": 0.3712}
@@ -292,3 +292,32 @@ def test_a_run_where_the_tower_woke_closes_only_when_it_stops() -> None:
     w.poll(T0 + 120_000 + 2 * QUIET_CLOSE_MS)
     assert w.s3.objects["live.json"]["run"]["open"] is True
     assert "runs/index.json" not in w.s3.objects
+
+
+def test_alarm_state_change_rule_maps_to_alarm_state_without_the_name() -> None:
+    from twin.normalize import normalize
+
+    raw = {
+        "id": "evt-1", "source": "aws.cloudwatch", "detail-type": "CloudWatch Alarm State Change", "time": iso(T0),
+        "resources": [f"arn:aws:cloudwatch:eu-north-1:{ACCOUNT}:alarm:personal-ai-gpu-queue-age-wake"],
+        "detail": {"alarmName": "personal-ai-gpu-queue-age-wake", "state": {"value": "ALARM", "reason": "Threshold Crossed"}},
+    }
+    (ev,) = normalize(raw, CP_ID, "personal-ai-gpu-asg-", lambda _: None)
+    assert ev["kind"] == "alarm.state" and ev["data"] == {"queue": "gpu", "state": "ALARM"}
+    assert "personal-ai" not in json.dumps(ev) and scan(ev) == []
+    assert normalize({**raw, "detail": {"alarmName": "other", "state": {"value": "ALARM"}}}, CP_ID, "x", lambda _: None) == []
+
+
+def test_run_summary_counts_home_jobs_and_skipped_prewarms() -> None:
+    from twin.events import make
+    from twin.publish import summarize
+
+    evs = [
+        make("ingress.prewarm", T0, "a"),
+        make("lambda.invoked", T0 + 200, "b", {"action": "skip_wake"}),
+        make("lambda.invoked", T0 + 60_000, "c", {"action": "skip_wake"}),  # a submit's skip, not the pre-warm's
+        make("job.finished", T0 + 90_000, "d", {"outcome": "completed", "executedBy": "home"}),
+        make("job.finished", T0 + 95_000, "e", {"outcome": "completed", "executedBy": "cloud"}),
+    ]
+    s = summarize("r-x", T0, T0 + 100_000, evs)
+    assert s["homeJobs"] == 1 and s["prewarmsSkipped"] == 1 and s["controlPlaneSeconds"] == 0

@@ -1,15 +1,11 @@
-"""Exporter tests: job-store mapping, data minimisation, K8s diffing, sending, and the full
-path exporter -> ingest -> telemetry using the dashboard's real code."""
+"""Exporter tests: Kubernetes diffing, sending, and the full path exporter -> ingest ->
+telemetry using the dashboard's real code. (Job steps now come from DynamoDB via the
+telemetry Lambda; see telemetry/tests/test_jobs.py.)"""
 
 from __future__ import annotations
 
 import json
-import re
-import sqlite3
-from pathlib import Path
 from typing import Any, Dict, List, Tuple
-
-import pytest
 
 import exporter as ex
 from twin import ingest
@@ -18,82 +14,6 @@ from twin.handlers import handle as telemetry_handle
 from test_telemetry import T0, World
 
 KEY, SALT = "k" * 40, "s" * 40
-SECRET = "TOPSECRET"
-
-# Copied from the platform's services/common/job_store.py (_init_db), so the test database
-# has every column the exporter must never read.
-SCHEMA = """
-CREATE TABLE jobs (job_id TEXT PRIMARY KEY, job_type TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
-  current_step TEXT NOT NULL DEFAULT 'VALIDATING', payload TEXT, payload_ref TEXT, result TEXT, result_ref TEXT,
-  error TEXT, idempotency_key TEXT UNIQUE, created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT,
-  inference_duration_seconds REAL, verification_passed INTEGER, regeneration_count INTEGER DEFAULT 0,
-  lease_owner TEXT, lease_expires_at REAL);
-CREATE TABLE job_steps (job_id TEXT NOT NULL, step_id TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1,
-  state TEXT NOT NULL, started_at TEXT NOT NULL, completed_at TEXT, output TEXT, error TEXT,
-  PRIMARY KEY (job_id, step_id, attempt));
-CREATE TABLE outbox_events (event_id TEXT PRIMARY KEY, queue_name TEXT NOT NULL, payload TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'PENDING', created_at REAL NOT NULL, dispatched_at REAL);
-"""
-
-
-def iso(ms: int) -> str:
-    from datetime import datetime, timezone
-
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat()
-
-
-class Platform:
-    """Writes rows the way the platform's record_step does (INSERT OR REPLACE)."""
-
-    def __init__(self, path: Path) -> None:
-        self.conn = sqlite3.connect(path, isolation_level=None)
-        self.conn.execute("PRAGMA journal_mode=WAL;")
-        self.conn.executescript(SCHEMA)
-
-    def job(self, jid: str, job_type: str = "tailor_cv", result_ref: bool = True) -> None:
-        self.conn.execute(
-            "INSERT INTO jobs (job_id, job_type, model, status, payload, payload_ref, result, result_ref, error, idempotency_key, created_at)"
-            " VALUES (?, ?, 'reasoning', 'running', ?, ?, ?, ?, ?, ?, ?)",
-            (jid, job_type, SECRET, SECRET, SECRET, f"outputs/{SECRET}" if result_ref else None, SECRET, f"{SECRET}-{jid}", iso(T0)),
-        )
-        self.conn.execute("INSERT INTO outbox_events VALUES (?, 'gpu', ?, 'PENDING', 0, NULL)", (f"o-{jid}", SECRET))
-
-    def step(self, jid: str, step: str, attempt: int, state: str, ms: int) -> None:
-        self.conn.execute(
-            "INSERT OR REPLACE INTO job_steps VALUES (?, ?, ?, ?,"
-            " COALESCE((SELECT started_at FROM job_steps WHERE job_id=? AND step_id=? AND attempt=?), ?), ?, ?, ?)",
-            (jid, step, attempt, state, jid, step, attempt, iso(ms), iso(ms), json.dumps({"text": SECRET, "probability": 0.9}), SECRET),
-        )
-
-
-JOBS = {
-    # name: (job_type, steps [(step, attempt, state, offset_ms)], expected outcome)
-    "completed": ("tailor_cv", [("step_validation", 1, "VALIDATING", 1000), ("step_triage", 1, "DECIDING", 2000),
-                   ("step_gpu_dispatch", 1, "WAITING_GPU", 3000), ("step_generation", 1, "GENERATING", 200_000),
-                   ("step_verification", 1, "VERIFYING", 210_000), ("step_generation", 2, "GENERATING", 215_000),
-                   ("step_verification", 2, "VERIFYING", 225_000), ("step_final", 1, "COMPLETED", 230_000)], "completed"),
-    "rejected": ("job_analysis", [("step_validation", 1, "VALIDATING", 1000), ("step_triage", 1, "DECIDING", 2000),
-                  ("step_triage", 1, "REJECTED", 2500)], "rejected"),
-    "decided": ("decision_classification", [("step_validation", 1, "VALIDATING", 1000), ("step_decision", 1, "DECIDING", 2000),
-                 ("step_decision", 1, "COMPLETED", 2600)], "decided"),
-    "review": ("tailor_cover_letter", [("step_validation", 1, "VALIDATING", 1000), ("step_gpu_dispatch", 1, "WAITING_GPU", 3000),
-                ("step_generation", 1, "GENERATING", 200_000), ("step_verification", 1, "VERIFYING", 210_000),
-                ("step_final", 1, "NEEDS_REVIEW", 220_000)], "needs_review"),
-    "failed": ("general_inference", [("step_validation", 1, "VALIDATING", 1000), ("step_gpu_dispatch", 1, "WAITING_GPU", 3000),
-                ("step_final", 1, "FAILED", 9000)], None),
-}
-RAW = {name: f"{i:08x}-1111-4222-8333-{i:012x}" for i, name in enumerate(JOBS, start=1)}  # UUID-shaped like the platform's
-
-
-@pytest.fixture()
-def db(tmp_path: Path) -> Tuple[Path, Platform]:
-    path = tmp_path / "jobs.db"
-    p = Platform(path)
-    for name, (jtype, steps, _) in JOBS.items():
-        p.job(RAW[name], jtype, result_ref=name in ("completed", "review"))
-        for step, attempt, state, off in steps:
-            p.step(RAW[name], step, attempt, state, T0 + off)
-    return path, p  # the platform connection stays open, as in production (keeps -wal/-shm present)
 
 
 class Capture:
@@ -106,89 +26,9 @@ class Capture:
         return self.code
 
 
-def run_exporter(path: Path) -> Capture:
-    cap = Capture()
-    e = ex.Exporter(ex.JobStore(str(path)), None, ex.Sender("https://ingest.invalid", KEY.encode(), post=cap), now=lambda: T0 / 1000 + 300)
-    e.cursor = iso(T0 - 1)
-    e.poll_steps()
-    while e.sender.queue:
-        assert e.sender.flush(T0 / 1000 + 300)
-    return cap
-
-
-def events_of(cap: Capture) -> List[Dict[str, Any]]:
-    return [e for body, _ in cap.bodies for e in json.loads(body)["events"]]
-
-
-# ---- data minimisation -------------------------------------------------------------
-
-
-def test_sql_never_selects_private_columns() -> None:
-    forbidden = {"payload", "payload_ref", "result", "error", "idempotency_key", "output", "lease_owner"}
-    for sql in ex.SQLS:
-        assert "*" not in sql
-        select = re.search(r"SELECT (.*?) FROM", sql, re.S).group(1)
-        cols = {c.strip().split()[0].replace("DISTINCT", "").strip() for c in select.split(",")}
-        cols = {c for c in (x.replace("DISTINCT ", "") for x in cols) if c}
-        assert not cols & forbidden, (sql, cols & forbidden)
-        assert "outbox_events" not in sql
-    # result_ref is read only as "is it null".
-    assert "result_ref IS NOT NULL AS has_result" in ex.SQL_JOBS
-
-
-def test_nothing_private_leaves_the_exporter(db: Tuple[Path, Platform]) -> None:
-    cap = run_exporter(db[0])
-    sent = b"".join(body for body, _ in cap.bodies).decode()
-    assert SECRET not in sent and "outputs/" not in sent and "probability" not in sent
-
-
-def test_opens_read_only(db: Tuple[Path, Platform]) -> None:
-    conn = ex.JobStore(str(db[0]))._connect()
-    with pytest.raises(sqlite3.OperationalError):
-        conn.execute("UPDATE jobs SET status = 'x'")
-
-
-# ---- mapping -------------------------------------------------------------------------
-
-
-def test_each_outcome_maps_to_the_expected_events(db: Tuple[Path, Platform]) -> None:
-    evs = events_of(run_exporter(db[0]))
-    by_job: Dict[str, List[str]] = {}
-    for e in sorted(evs, key=lambda x: x["ts"]):
-        by_job.setdefault(e["job"], []).append(e["kind"] + ("" if not e["data"] else "|" + ",".join(f"{k}={v}" for k, v in sorted(e["data"].items()))))
-    assert by_job[RAW["rejected"]] == ["job.dequeued|queue=workflow", "laya.gate|result=reject", "job.finished|outcome=rejected"]
-    assert by_job[RAW["decided"]] == ["job.dequeued|queue=workflow", "laya.gate|result=decision", "job.finished|outcome=decided"]
-    assert by_job[RAW["completed"]] == [
-        "job.dequeued|queue=workflow", "laya.gate|result=pass", "job.enqueued|jobType=tailor_cv,queue=gpu",
-        "job.dequeued|queue=gpu", "job.generate|attempt=1", "laya.verify|attempt=1,passed=False",
-        "job.generate|attempt=2", "laya.verify|attempt=2,passed=True", "s3.result", "job.finished|outcome=completed",
-    ]
-    assert by_job[RAW["review"]][-3:] == ["laya.verify|attempt=1,passed=False", "s3.result", "job.finished|outcome=needs_review"]
-    assert by_job[RAW["failed"]][-1] == "job.failed|queue=gpu"
-
-
-def test_rederiving_gives_the_same_keys_and_nothing_is_sent_twice(db: Tuple[Path, Platform]) -> None:
-    path, platform = db
-    cap = Capture()
-    e = ex.Exporter(ex.JobStore(str(path)), None, ex.Sender("u", KEY.encode(), post=cap), now=lambda: T0 / 1000 + 300)
-    e.cursor = iso(T0 - 1)
-    e.poll_steps()
-    first = len(e.sender.queue)
-    e.cursor = iso(T0 - 1)  # as after a restart's re-send window
-    e.poll_steps()
-    assert len(e.sender.queue) == first
-    platform.step(RAW["rejected"], "step_final", 1, "REJECTED", T0 + 400_000)  # unmapped final state: no new event
-    platform.step(RAW["failed"], "step_validation", 1, "VALIDATING", T0 + 400_000)  # rewrite keeps started_at
-    e.poll_steps()
-    assert len(e.sender.queue) == first
-
-
-def test_job_store_unavailable_is_reported_once_and_retried(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    e = ex.Exporter(ex.JobStore(str(tmp_path / "missing.db")), None, ex.Sender("u", KEY.encode(), post=Capture()), now=lambda: 1000.0)
-    e.poll_steps()
-    e.poll_steps()
-    assert e.store_ok is False and e.next_steps == 1010.0
-    assert sum("job store unavailable" in r.message for r in caplog.records) == 1
+def test_job_store_path_is_gone() -> None:
+    src = open(ex.__file__, encoding="utf-8").read()
+    assert "import sqlite3" not in src and "jobs.db" not in src and not hasattr(ex, "JobStore")
 
 
 # ---- Kubernetes ------------------------------------------------------------------------
@@ -228,7 +68,7 @@ def fake_k8s(state: Dict[str, Any]):
 def test_kubernetes_changes_become_events_once() -> None:
     st = {"pods": False, "replicas": 0, "vllm": "absent", "node": False, "scaleup": False, "scaledown": False}
     cap = Capture()
-    e = ex.Exporter(ex.JobStore("unused"), fake_k8s(st), ex.Sender("u", KEY.encode(), post=cap), now=lambda: T0 / 1000)
+    e = ex.Exporter(fake_k8s(st), ex.Sender("u", KEY.encode(), post=cap), now=lambda: T0 / 1000)
     kinds = lambda: [(x["kind"], x["data"]) for x in e.sender.queue]  # noqa: E731
     e.poll_k8s()
     assert kinds() == [("pods.ready", {"ready": False}), ("keda.scale", {"replicas": 0}), ("vllm.state", {"state": "absent"}), ("node.joined", {"joined": False})]
@@ -256,7 +96,7 @@ def test_kubernetes_changes_become_events_once() -> None:
 
 def test_failed_kubernetes_read_is_unknown_not_a_change() -> None:
     st = {"pods": True, "replicas": 1, "vllm": "ready", "node": True, "scaleup": False, "scaledown": False}
-    e = ex.Exporter(ex.JobStore("unused"), fake_k8s(st), ex.Sender("u", KEY.encode(), post=Capture()), now=lambda: T0 / 1000)
+    e = ex.Exporter(fake_k8s(st), ex.Sender("u", KEY.encode(), post=Capture()), now=lambda: T0 / 1000)
     e.poll_k8s()
     e.sender.queue.clear()
     st["fail"] = "/api/v1/nodes"
@@ -306,29 +146,27 @@ def test_queue_is_capped() -> None:
 # ---- end to end: exporter -> ingest -> telemetry -> public files ---------------------
 
 
-def test_full_path_into_the_dashboard(db: Tuple[Path, Platform]) -> None:
-    cap = run_exporter(db[0])
+def test_full_path_into_the_dashboard() -> None:
+    st = {"pods": True, "replicas": 1, "vllm": "ready", "node": True, "scaleup": False, "scaledown": False}
+    cap = Capture()
+    e = ex.Exporter(fake_k8s(st), ex.Sender("https://ingest.invalid", KEY.encode(), post=cap), now=lambda: T0 / 1000 + 60)
+    e.poll_k8s()
+    while e.sender.queue:
+        assert e.sender.flush(T0 / 1000 + 60)
     sec = ingest.Secrets(lambda n: {"h": KEY, "s": SALT}[n], "h", "s")
     forwarded: List[Dict[str, Any]] = []
-    now = T0 + 300_000
-    for body, headers in cap.bodies:
-        url_event = {"requestContext": {"http": {"method": "POST"}}, "headers": {k.lower(): v for k, v in headers.items()},
+    now = T0 + 120_000
+    for body, _ in cap.bodies:
+        url_event = {"requestContext": {"http": {"method": "POST"}}, "headers": {k.lower(): v for k, v in ex.sign(KEY.encode(), body, now).items()},
                      "body": body.decode(), "isBase64Encoded": False}
-        # Re-sign at the ingest's clock so the 5-minute window holds in the test.
-        url_event["headers"] = {k.lower(): v for k, v in ex.sign(KEY.encode(), body, now).items()}
         assert ingest.handle(url_event, sec, forwarded.append, now_ms=now)["statusCode"] == 202
-
     w = World()
     w.ec2.cp_state = "running"
-    w.poll(T0)  # tower running opens the run
+    w.poll(T0)
     for msg in forwarded:
         telemetry_handle(json.loads(json.dumps(msg)), w.env, w.clients, w.store, now_ms=now)
     live = w.s3.objects["live.json"]
-    kinds = [e["kind"] for e in live["events"]]
-    assert kinds.count("job.finished") == 4 and "job.failed" in kinds and "s3.result" in kinds
-    assert {e["data"]["outcome"] for e in live["events"] if e["kind"] == "job.finished"} == {"completed", "rejected", "decided", "needs_review"}
-    assert len({e["jobId"] for e in live["events"] if "jobId" in e}) == 5
+    kinds = [x["kind"] for x in live["events"]]
+    assert "vllm.state" in kinds and "pods.ready" in kinds
     assert live["exporterAt"] == now
     w.assert_safe()
-    text = json.dumps(w.s3.objects)
-    assert SECRET not in text and not any(raw in text for raw in RAW.values())
