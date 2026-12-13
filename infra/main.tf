@@ -194,5 +194,8 @@ locals {
     GPU_INSTANCE_TYPE = var.gpu_instance_type
     GPU_AZ            = var.gpu_az
     MODEL_VOLUME_NAME = var.model_volume_name
+    JOBS_TABLE        = data.aws_dynamodb_table.jobs.name
+    JOB_SALT_PARAM    = aws_ssm_parameter.job_salt.name
+    DENY_WORDS_PARAM  = aws_ssm_parameter.deny_words.name
   }
 }

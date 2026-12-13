@@ -1,45 +1,38 @@
 # Dashboard exporter (Phase D step 4)
 
-A read-only pod on the control plane that tells the dashboard what AWS cannot see: job steps
-(from the platform's SQLite job store) and pod, KEDA, vLLM, GPU-node and autoscaler state
-(from the Kubernetes API). Spec: [docs/phase-d-spec.md](../docs/phase-d-spec.md), section 3.
+A read-only pod on the control plane that tells the dashboard what AWS cannot see: pod, KEDA,
+vLLM, GPU-node and autoscaler state, from the Kubernetes API. Spec:
+[docs/phase-d-spec.md](../docs/phase-d-spec.md), section 3.
+
+**Changed 2026-12-13:** it no longer reads job steps from the platform's SQLite job store. Since
+2026-12-10 the platform keeps job state in DynamoDB, and most jobs run on the home PC while this
+control plane sleeps. The telemetry Lambda reads them there instead (`telemetry/twin/jobs.py`). The
+`jobs.db` hostPath mount is gone, so the namespace now enforces the `restricted` Pod Security profile.
 
 - `exporter.py`: the whole program, standard library only. Runs from a ConfigMap on a stock
   `python:3.12-slim` image pinned by digest, so there is nothing to build or push.
 - `k8s/`: namespace, read-only RBAC, Deployment. `kustomization.yaml` ties them together.
-- `tests/`: runs against a WAL-mode SQLite file with the platform's schema, and end to end
-  through the dashboard's real ingest and telemetry code.
+- `tests/`: Kubernetes diffing and sending, and end to end through the dashboard's real ingest and
+  telemetry code.
 
 ## What it reads, and what it never reads
 
 | Source | Read | Never read |
 | --- | --- | --- |
-| `jobs.db` (read-only mount, `mode=ro`) | `job_steps`: job id, step, attempt, state, timestamps. `jobs`: job id, job type, status, whether a result exists | payloads, results, result keys, step outputs, errors, idempotency keys, leases, the outbox |
 | Kubernetes API (`get`, `list`) | Deployments in `personal-ai-infra` and `vllm-inference`; vLLM pods; nodes labelled `g5.xlarge`; autoscaler `TriggeredScaleUp` / `ScaleDown` events | secrets, configmaps, logs, anything writable |
-
-Raw job ids leave the pod only inside signed batches to the dashboard's ingest Lambda, which
-replaces them with pseudonyms before anything is stored.
 
 ## Effect on the platform
 
-- Writes nothing to the cluster or the database. Does not touch SQS, leases, the outbox or the
-  GPU group, so the idle watchdog is unaffected and it can never keep the platform awake.
+- Writes nothing to the cluster. Does not touch SQS, DynamoDB or the GPU group, so the idle
+  watchdog is unaffected and it can never keep the platform awake.
 - 25m CPU / 48 Mi requested, 100m / 96 Mi limit.
 
 ## Before deploying: test on a dev cluster
 
-The job store runs in WAL mode. A read-only connection on a read-only mount works only while
-the `-wal` and `-shm` files exist, which they do while the orchestrator and worker hold the
-database open. Check on a dev cluster that:
-
-1. The pod starts and logs `dashboard exporter started`, then no `job store unavailable` warning
-   while the platform pods run.
-2. The pod (uid 65534) can read `/data/jobs.db`, `jobs.db-wal` and `jobs.db-shm`. If not,
-   `ls -l /var/lib/personal-ai/data` on the node shows the modes; the files need to be
-   world-readable, or the pod's `runAsGroup` must match their group.
-3. Submitting one job of each outcome shows its steps in the dashboard's `live.json` within
-   about 30 s, with `exporterAt` updating every minute.
-4. With both queues empty, the tower still stops after 30 idle minutes.
+1. The pod starts (now under the enforced `restricted` profile) and logs `dashboard exporter started`.
+2. While the GPU path runs, the dashboard's `live.json` shows pod, KEDA and vLLM events, with
+   `exporterAt` updating every minute.
+3. With both queues empty, the tower still stops after 30 idle minutes.
 
 ## Deploy (owner)
 

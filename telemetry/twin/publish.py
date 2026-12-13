@@ -30,8 +30,18 @@ def summarize(run_id: str, start: int, end: Optional[int], events: List[Dict[str
     cp_since: Optional[int] = None
     launches = 0
     failures = 0
+    home_jobs = 0
+    skipped = 0
+    last_prewarm: Optional[int] = None
     for e in sorted(events, key=lambda x: x["ts"]):
         k, d = e["kind"], e.get("data", {})
+        if k == "job.finished" and d.get("executedBy") == "home":
+            home_jobs += 1
+        elif k == "ingress.prewarm":
+            last_prewarm = e["ts"]
+        elif k == "lambda.invoked" and d.get("action") == "skip_wake" and last_prewarm is not None and 0 <= e["ts"] - last_prewarm <= 5000:
+            skipped += 1
+            last_prewarm = None
         if k == "gpu.instance":
             s = d.get("state")
             if s == "launching":
@@ -63,6 +73,9 @@ def summarize(run_id: str, start: int, end: Optional[int], events: List[Dict[str
         "controlPlaneSeconds": round(cp_ms / 1000),
         "gpuLaunches": launches,
         "launchFailures": failures,
+        # Home-primary platform: jobs the home PC finished, and morning pre-warms it made unnecessary.
+        "homeJobs": home_jobs,
+        "prewarmsSkipped": skipped,
     }
 
 

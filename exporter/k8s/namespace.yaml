@@ -3,8 +3,8 @@ kind: Namespace
 metadata:
   name: sleepless-twin
   labels:
-    # Not enforced: the exporter needs one read-only hostPath (the job store), which both the
-    # "baseline" and "restricted" Pod Security profiles forbid. Everything else in the pod
-    # meets "restricted", so warn and audit at that level to flag any other drift.
+    # The exporter no longer mounts the job store (job steps come from DynamoDB since
+    # 2026-12-10), so the pod meets "restricted" and the namespace enforces it.
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted

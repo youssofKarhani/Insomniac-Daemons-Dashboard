@@ -50,10 +50,10 @@ rings. DynamoDB holds job state, leases and heartbeats. Plan and status: [home-p
 | Model-cache volume attachment | `DescribeVolumes` by Name tag every minute | Up to about 75 s |
 | Catch-up for missed EC2 events | Same 1-minute poll | Up to about 75 s |
 | Pre-warm, accepted jobs, wake, stop guard | Wake Lambda log subscription to the ingest Lambda (five fixed phrases) | Seconds |
-| Wake decision (skip while home online), alarm wake | *Planned (Phase 6):* two more fixed phrases on the same subscription (`Home node online`, `CloudWatch alarm`); only the yes/no and the queue are kept | Seconds |
-| Home PC heartbeat | *Planned (Phase 6):* DynamoDB Query `pk=HEARTBEAT` in the 1-minute poll; online, accepting, node count | Up to about 2.5 min (90 s stale rule + poll) |
-| Job steps, leases, executor | *Planned (Phase 6):* DynamoDB Query on `gsi1` (recent jobs, named attributes only) plus step items of changed jobs, in the 1-minute poll; events keep the source timestamps | Up to about 75 s |
-| Queue-age alarm state | *Planned (Phase 6):* EventBridge "CloudWatch Alarm State Change", matched by name prefix | Seconds |
+| Wake decision (skip while home online), alarm wake | *Built 2026-12-13, live once you deploy it:* two more fixed phrases on the same subscription (`Home node online`, `CloudWatch alarm`); only the yes/no and the queue are kept | Seconds |
+| Home PC heartbeat | *Built 2026-12-13, live once you deploy it:* DynamoDB Query `pk=HEARTBEAT` in the 1-minute poll; online, accepting, node count | Up to about 2.5 min (90 s stale rule + poll) |
+| Job steps, leases, executor | *Built 2026-12-13, live once you deploy it:* DynamoDB Query on `gsi1` (recent jobs, named attributes only) plus step items of changed jobs, in the 1-minute poll; events keep the source timestamps | Up to about 75 s |
+| Queue-age alarm state | *Built 2026-12-13, live once you deploy it:* EventBridge "CloudWatch Alarm State Change", matched by name prefix | Seconds |
 | Pod readiness | Inferred 40 s after the tower is `running` | Not a measurement |
 | Publication | `live.json` cached 5 s at CloudFront; the page polls every 10 s | Adds up to 15 s |
 | Costs | Cost Explorer and Pricing API, daily at 06:15 UTC | Up to a day; billed data itself lags up to 24 h |

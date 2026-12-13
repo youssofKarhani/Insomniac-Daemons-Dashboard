@@ -145,7 +145,14 @@ LOG_RULES: List[Tuple[str, List[Tuple[str, Dict[str, Any]]]]] = [
     ("Scaling down GPU ASG", [("asg.desired", {"desired": 0, "by": "guard"}), ("guard.latch", {"locked": True})]),
     ("Resumed Launch and ReplaceUnhealthy", [("guard.latch", {"locked": False})]),
 ]
-FILTER_PHRASES = [PUSHED_PHRASE] + [p for p, _ in LOG_RULES]
+# Home-primary platform (2026-12-10). Each line carries something that must not be published
+# (node names, the alarm's name), so only fixed parts are matched and nothing else is used.
+_HOME_ONLINE = re.compile(r"\bHome node online=(True|False)\b")
+HOME_PHRASE = "Home node online"
+_ALARM = re.compile(r"\bCloudWatch alarm (\S{1,200}) is in state (OK|ALARM|INSUFFICIENT_DATA)\b")
+ALARM_PHRASE = "CloudWatch alarm"
+ALARM_SUFFIX = {"-workflow-queue-age-wake": "workflow", "-gpu-queue-age-wake": "gpu"}
+FILTER_PHRASES = [PUSHED_PHRASE] + [p for p, _ in LOG_RULES] + [HOME_PHRASE, ALARM_PHRASE]
 # Lines that must never be used even if they contain a phrase above.
 _NEVER = ("Received event:", "(ip:", "ERROR")
 
@@ -162,6 +169,19 @@ def from_log_line(message: str, ts: int, log_event_id: str, salt: bytes) -> List
             make("lambda.invoked", ts, src("lambda.invoked"), {"action": "enqueue"}, job_id=job_id),
             make("job.enqueued", ts + 1, src("job.enqueued"), {"queue": "workflow"}, job_id=job_id),
         ]
+    m = _HOME_ONLINE.search(message)
+    if m:
+        # True: the wake switch leaves the tower asleep. False: "Triggering StartInstances" follows.
+        return [make("lambda.invoked", ts, src("lambda.invoked"), {"action": "skip_wake"})] if m.group(1) == "True" else []
+    m = _ALARM.search(message)
+    if m:
+        queue = next((q for suffix, q in ALARM_SUFFIX.items() if m.group(1).endswith(suffix)), None)
+        if queue is None:
+            return []
+        out = [make("alarm.state", ts, src("alarm.state"), {"queue": queue, "state": m.group(2)})]
+        if m.group(2) == "ALARM":
+            out.append(make("lambda.invoked", ts + 1, src("lambda.invoked"), {"action": "alarm_wake"}))
+        return out
     for phrase, produced in LOG_RULES:
         if phrase in message:
             return [make(kind, ts + i, src(kind), data) for i, (kind, data) in enumerate(produced)]

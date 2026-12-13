@@ -225,3 +225,26 @@ def test_pods_inference_is_skipped_while_the_exporter_reports() -> None:
     w.poll(T0 + 300_000)
     pods = [e for e in w.s3.objects["live.json"]["events"] if e["kind"] == "pods.ready"]
     assert pods and pods[0]["confidence"] == "inferred"
+
+
+def test_home_and_alarm_lines_keep_only_their_fixed_parts() -> None:
+    sink = Sink()
+    ev = logs_event(
+        "[INFO]\t...\tHome node online=True nodes=['gaming-rig-7']",
+        "[INFO]\t...\tHome node online=False nodes=[]",
+        "[INFO]\t...\tCloudWatch alarm personal-ai-workflow-queue-age-wake is in state ALARM",
+        "[INFO]\t...\tCloudWatch alarm personal-ai-gpu-queue-age-wake is in state OK",
+        "[INFO]\t...\tCloudWatch alarm someone-elses-alarm is in state ALARM",
+    )
+    assert ingest.handle(ev, secrets(), sink, now_ms=T0 + 5000) == {"accepted": 4}
+    data = [(e["kind"], e["data"]) for e in sink.events]
+    assert data == [
+        ("lambda.invoked", {"action": "skip_wake"}),
+        ("alarm.state", {"queue": "workflow", "state": "ALARM"}),
+        ("lambda.invoked", {"action": "alarm_wake"}),
+        ("alarm.state", {"queue": "gpu", "state": "OK"}),
+    ]
+    text = json.dumps(sink.msgs)
+    for lit in ("gaming-rig-7", "personal-ai", "queue-age-wake"):
+        assert lit not in text
+    assert scan(sink.msgs) == []

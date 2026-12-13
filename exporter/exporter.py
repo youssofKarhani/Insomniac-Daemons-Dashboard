@@ -1,10 +1,12 @@
 """Insomniac Daemons Dashboard in-cluster exporter (Phase D step 4).
 
-Runs on the control plane, read-only. Reports what AWS cannot see:
-  * job steps, from the platform's SQLite job store (explicit columns only;
-    never payloads, results, outputs or errors), and
-  * pod readiness, KEDA's replica count, vLLM state, GPU node join and the
-    Cluster Autoscaler's decisions, from the Kubernetes API (get/list only).
+Runs on the control plane, read-only. Reports what AWS cannot see: pod readiness,
+KEDA's replica count, vLLM state, GPU node join and the Cluster Autoscaler's
+decisions, from the Kubernetes API (get/list only).
+
+Job steps used to come from the platform's SQLite job store. Since 2026-12-10 the
+platform keeps job state in DynamoDB, where most jobs are done by the home PC while
+this control plane sleeps; the telemetry Lambda reads them there (telemetry/twin/jobs.py).
 
 Events go to the dashboard's ingest Lambda as HMAC-signed batches. Standard library
 only, so it runs on a stock python image with no build step.
@@ -20,25 +22,21 @@ import json
 import logging
 import os
 import signal
-import sqlite3
 import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set
 
 log = logging.getLogger("twin-exporter")
 
 # ---- configuration ----------------------------------------------------------------
 
-DB_PATH = os.environ.get("DB_PATH", "/data/jobs.db")
-STEPS_POLL_S = float(os.environ.get("STEPS_POLL_S", "2"))
 K8S_POLL_S = float(os.environ.get("K8S_POLL_S", "5"))
 BATCH_S = float(os.environ.get("BATCH_S", "5"))
 HEARTBEAT_S = float(os.environ.get("HEARTBEAT_S", "60"))
-RESEND_HOURS = float(os.environ.get("RESEND_HOURS", "6"))
 MAX_QUEUE = 2000
 MAX_BATCH = 500
 
@@ -68,124 +66,6 @@ def ev(kind: str, ts: int, key: str, data: Optional[Dict[str, Any]] = None, job:
     out: Event = {"kind": kind, "ts": int(ts), "key": key, "data": data or {}}
     if job:
         out["job"] = job
-    return out
-
-
-# ---- job store --------------------------------------------------------------------
-
-# The only SQL this exporter runs. Column lists are explicit: payload, payload_ref, result,
-# result_ref (except whether it is null), error, idempotency_key, job_steps.output,
-# job_steps.error and outbox_events are never read. tests/test_exporter.py enforces this.
-SQL_CHANGED = "SELECT DISTINCT job_id, completed_at FROM job_steps WHERE completed_at > ? ORDER BY completed_at"
-SQL_STEPS = "SELECT job_id, step_id, attempt, state, started_at, completed_at FROM job_steps WHERE job_id IN ({})"
-SQL_JOBS = "SELECT job_id, job_type, status, result_ref IS NOT NULL AS has_result FROM jobs WHERE job_id IN ({})"
-SQLS = (SQL_CHANGED, SQL_STEPS, SQL_JOBS)
-
-
-class JobStore:
-    """Read-only view of the platform's job store.
-
-    Opened with mode=ro on a read-only mount. Never immutable=1: that ignores the WAL
-    and can return stale or inconsistent rows.
-    """
-
-    def __init__(self, path: str) -> None:
-        self.path = path
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=5)
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def changed_since(self, cursor: str) -> Tuple[List[str], str]:
-        with self._connect() as conn:
-            rows = conn.execute(SQL_CHANGED, (cursor,)).fetchall()
-        if not rows:
-            return [], cursor
-        ids = sorted({r["job_id"] for r in rows})
-        return ids, max(r["completed_at"] for r in rows)
-
-    def load(self, job_ids: List[str]) -> Dict[str, Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
-        if not job_ids:
-            return {}
-        marks = ",".join("?" * len(job_ids))
-        with self._connect() as conn:
-            jobs = {r["job_id"]: dict(r) for r in conn.execute(SQL_JOBS.format(marks), job_ids)}
-            steps: Dict[str, List[Dict[str, Any]]] = {}
-            for r in conn.execute(SQL_STEPS.format(marks), job_ids):
-                steps.setdefault(r["job_id"], []).append(dict(r))
-        return {j: (jobs[j], steps.get(j, [])) for j in job_ids if j in jobs}
-
-
-def job_events(job: Dict[str, Any], steps: List[Dict[str, Any]]) -> List[Event]:
-    """All dashboard events implied by one job's step rows. Pure; re-deriving gives the same keys.
-
-    The platform rewrites a step row on every state change (INSERT OR REPLACE): started_at
-    is the first write, completed_at the latest, state the latest state. Step names and
-    states come from the platform's worker (services/ai_worker/worker.py).
-    """
-    jid = job["job_id"]
-    out: List[Event] = []
-    by: Dict[Tuple[str, int], Dict[str, Any]] = {(s["step_id"], int(s["attempt"])): s for s in steps}
-
-    def at(s: Dict[str, Any], field: str = "completed_at") -> int:
-        return iso_ms(s.get(field)) or iso_ms(s.get("started_at")) or 0
-
-    def add(kind: str, ts: int, name: str, data: Optional[Dict[str, Any]] = None) -> None:
-        out.append(ev(kind, ts, f"{jid}|{name}|{kind}", data, job=jid))
-
-    gens = sorted(a for (sid, a) in by if sid == "step_generation")
-    verifs = sorted(a for (sid, a) in by if sid == "step_verification")
-    dispatched = ("step_gpu_dispatch", 1) in by
-
-    s = by.get(("step_validation", 1))
-    if s:
-        add("job.dequeued", at(s, "started_at"), "validation", {"queue": "workflow"})
-
-    s = by.get(("step_decision", 1))
-    if s and s["state"] == "COMPLETED":
-        add("laya.gate", at(s), "decision", {"result": "decision"})
-        add("job.finished", at(s) + 1, "decision", {"outcome": "decided"})
-
-    s = by.get(("step_triage", 1))
-    if s and s["state"] == "REJECTED":
-        add("laya.gate", at(s), "triage", {"result": "reject"})
-        add("job.finished", at(s) + 1, "triage", {"outcome": "rejected"})
-
-    s = by.get(("step_gpu_dispatch", 1))
-    if s:
-        t = at(s, "started_at")
-        add("laya.gate", t, "dispatch", {"result": "pass"})
-        data = {"queue": "gpu"}
-        if job.get("job_type"):
-            data["jobType"] = job["job_type"]  # dropped by ingest unless allowlisted
-        add("job.enqueued", t + 1, "dispatch", data)
-
-    for n in gens:
-        t = at(by[("step_generation", n)], "started_at")
-        if n == min(gens):
-            add("job.dequeued", t - 1, f"generation{n}", {"queue": "gpu"})
-        add("job.generate", t, f"generation{n}", {"attempt": n})
-        # A later generation attempt means verification of this one failed.
-        if n + 1 in gens and n in verifs:
-            add("laya.verify", at(by[("step_generation", n + 1)], "started_at") - 1, f"verify{n}", {"attempt": n, "passed": False})
-
-    s = by.get(("step_final", 1))
-    if s:
-        t = at(s)
-        last = verifs[-1] if verifs else None
-        if s["state"] == "COMPLETED":
-            if last is not None:
-                add("laya.verify", t, f"verify{last}", {"attempt": last, "passed": True})
-            add("job.finished", t + 2, "final", {"outcome": "completed"})
-        elif s["state"] == "NEEDS_REVIEW":
-            if last is not None:
-                add("laya.verify", t, f"verify{last}", {"attempt": last, "passed": False})
-            add("job.finished", t + 2, "final", {"outcome": "needs_review"})
-        elif s["state"] == "FAILED":
-            add("job.failed", t, "final", {"queue": "gpu" if dispatched else "workflow"})
-        if s["state"] in ("COMPLETED", "NEEDS_REVIEW") and job.get("has_result"):
-            add("s3.result", t + 1, "final")
     return out
 
 
@@ -329,7 +209,7 @@ class Sender:
         self.queue.extend(events)
         if len(self.queue) > MAX_QUEUE:
             dropped = len(self.queue) - MAX_QUEUE
-            self.queue = self.queue[dropped:]  # oldest go; the next re-send from jobs.db recovers job steps
+            self.queue = self.queue[dropped:]  # oldest go; Kubernetes state is re-read on the next poll
             log.warning("queue full, dropped %d oldest events", dropped)
 
     def due(self, now: float) -> bool:
@@ -360,41 +240,11 @@ class Sender:
 
 
 class Exporter:
-    def __init__(self, store: JobStore, k8s_get: Optional[Callable[..., Dict[str, Any]]], sender: Sender, now: Callable[[], float] = time.time) -> None:
-        self.store, self.k8s_get, self.sender, self.now = store, k8s_get, sender, now
-        start = datetime.now(timezone.utc) - timedelta(hours=RESEND_HOURS)
-        self.cursor = start.isoformat()  # re-send recent steps on every start; ingest ids make it idempotent
-        self.sent_keys: Set[str] = set()
+    def __init__(self, k8s_get: Optional[Callable[..., Dict[str, Any]]], sender: Sender, now: Callable[[], float] = time.time) -> None:
+        self.k8s_get, self.sender, self.now = k8s_get, sender, now
         self.k8s_prev: Dict[str, Any] = {}
         self.seen_ca: Set[str] = set()
-        self.next_steps = 0.0
         self.next_k8s = 0.0
-        self.store_ok = True
-
-    def poll_steps(self) -> None:
-        try:
-            ids, cursor = self.store.changed_since(self.cursor)
-            loaded = self.store.load(ids)
-        except sqlite3.Error as exc:
-            if self.store_ok:
-                log.warning("job store unavailable (%s); retrying", type(exc).__name__)
-            self.store_ok = False
-            self.next_steps = self.now() + 10
-            return
-        if not self.store_ok:
-            log.info("job store available again")
-        self.store_ok = True
-        new: List[Event] = []
-        for job, steps in loaded.values():
-            for e in job_events(job, steps):
-                k = f"{e['kind']}|{e['key']}"
-                if k not in self.sent_keys:
-                    self.sent_keys.add(k)
-                    new.append(e)
-        if len(self.sent_keys) > 50_000:
-            self.sent_keys.clear()  # bounded memory; a few re-sends are harmless
-        self.sender.add(new)
-        self.cursor = cursor
 
     def poll_k8s(self) -> None:
         if self.k8s_get is None:
@@ -406,9 +256,6 @@ class Exporter:
 
     def tick(self) -> None:
         t = self.now()
-        if t >= self.next_steps:
-            self.poll_steps()
-            self.next_steps = max(self.next_steps, t + STEPS_POLL_S)
         if t >= self.next_k8s:
             self.poll_k8s()
             self.next_k8s = t + K8S_POLL_S
@@ -421,7 +268,7 @@ def main() -> None:
     url = os.environ["INGEST_URL"]
     key = os.environ["HMAC_KEY"].encode()
     k8s = K8sClient()
-    ex = Exporter(JobStore(DB_PATH), k8s.get, Sender(url, key))
+    ex = Exporter(k8s.get, Sender(url, key))
     stopping = {"now": False}
     signal.signal(signal.SIGTERM, lambda *_: stopping.update(now=True))
     log.info("dashboard exporter started")

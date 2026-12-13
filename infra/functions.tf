@@ -42,6 +42,19 @@ data "aws_iam_policy_document" "telemetry" {
     resources = [for q in data.aws_sqs_queue.q : q.arn]
   }
   statement {
+    # Home-primary platform: the jobs table and its recent-jobs index, Query only. The reader
+    # names every attribute it reads (twin/jobs.py); payloads, results and errors are never read.
+    sid       = "ReadPlatformJobs"
+    actions   = ["dynamodb:Query"]
+    resources = [data.aws_dynamodb_table.jobs.arn, "${data.aws_dynamodb_table.jobs.arn}/index/gsi1"]
+  }
+  statement {
+    # The job salt (shared with the ingest Lambda, so a job keeps one pseudonym) and the deny words.
+    sid       = "ReadOwnParameters"
+    actions   = ["ssm:GetParameter"]
+    resources = [aws_ssm_parameter.job_salt.arn, aws_ssm_parameter.deny_words.arn]
+  }
+  statement {
     sid       = "DescribeOnly"
     actions   = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "autoscaling:DescribeAutoScalingGroups"]
     resources = ["*"] # these Describe calls do not support resource-level permissions
@@ -163,6 +176,7 @@ locals {
     ec2_state = aws_cloudwatch_event_rule.ec2_state
     asg       = aws_cloudwatch_event_rule.asg
     poll      = aws_cloudwatch_event_rule.poll
+    alarms    = aws_cloudwatch_event_rule.alarms
   }
 }
 

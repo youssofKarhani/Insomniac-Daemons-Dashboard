@@ -1,8 +1,10 @@
 # Phase 6 proposal: telemetry for the home-primary platform
 
-Status: **proposal, 2026-12-11. Nothing is built or applied.** I need two approvals:
-1. to build the code and the Terraform below, and later
-2. to run `terraform apply`.
+Status: **built 2026-12-13 (code, tests and Terraform in this repo). Not deployed: see section 10.**
+
+**Who deploys (decided 2026-12-13):** this repo's work stays in code. Claude writes the telemetry code and the
+Terraform here and runs the local tests. Claude does **not** run `terraform plan` or `apply`, redeploy a
+Lambda, or change anything in live AWS. You deploy, following section 10.
 
 All changes are to the dashboard's own stack in `infra/`. **No platform resource is modified.** Platform
 resources are looked up by name, as `infra/main.tf` already does.
@@ -187,7 +189,7 @@ The dashboard stays well under the $5/month target.
 3. Wire the reader into the poll, plus the deny-word loader.
 4. Costs panel.
 5. Exporter: remove the SQLite path.
-6. `terraform plan`, which I show you in full, then stop for your apply go-ahead.
+6. Hand over: you run the steps in section 10.
 
 ## 9. Before any of this touches AWS
 
@@ -197,3 +199,41 @@ The dashboard stays well under the $5/month target.
 - Project rules: confirm your selected Region in AWS Settings > View all projects > Overview > Additional
   Info > Region (expected: eu-north-1). Also check your plan type and spend limit in AWS Settings >
   Billing. A spend limit can pause the project if it is exceeded.
+
+## 10. Deployment steps for you (Claude does none of these)
+
+### A. This dashboard's stack (`infra/`)
+
+1. Sign in: `aws login`. Confirm your Region is eu-north-1 and check your spend limit in AWS Settings > Billing.
+2. In `infra/`, run `terraform init` (only needed if providers changed), then `terraform plan`. Check that the
+   plan only **adds or updates resources named `sleepless-twin-*`** and the IAM statements in section 5. It
+   must not change any `personal-ai-*` resource. Stop if it does.
+3. Run `terraform apply`. This also redeploys the telemetry, ingest and costs Lambdas with the new code. That
+   includes the Phase 2 fix that closes runs where the tower never woke.
+4. Set the deny-word parameter to the PC's host name, in the AWS console or with
+   `aws ssm put-parameter --overwrite`. It stays out of git and Terraform state.
+5. Check the result:
+   - Within 2 minutes `live.json` shows a `home.heartbeat` event while the PC runs.
+   - Submit a test job: the dashboard shows the skip decision, then the job on the home bench.
+6. Cost check after a few days: the AWS Billing and Cost Management console shows no unexpected
+   `sleepless-twin` charges.
+
+### B. In-cluster exporter (optional, after A)
+
+Once the SQLite path is removed, re-apply the exporter manifests from `exporter/k8s/` the way you did
+before. It then reports only pods, KEDA, vLLM and the GPU node. Skip this if you don't run the exporter.
+
+### C. Platform repo changes (optional; the dashboard works without them)
+
+These make three inferred facts observable. All are for you to make in `My sleepless slaves` or
+`Home-node`. Each value is fixed, so the dashboard could publish it as is.
+
+| Repo | File | Change | Dashboard gain |
+|---|---|---|---|
+| My sleepless slaves | `services/wake_lambda/handler.py` `handle_scheduled_prewarm` | `logger.info("Scheduled pre-warm skipped: home node online")` before the early return | "Pre-warm skipped" becomes observed |
+| My sleepless slaves | `services/wake_lambda/handler.py` `handle_submit_job` | `logger.info("Wake skipped: home node online")` in the `online is True` branch | The skip no longer depends on parsing `online=` |
+| Home-node | its job-record update on forward | `SET forward_reason = :r` (`alias`, `context` or `laya`) | Forward reasons in Live |
+| Home-node + `services/ai_worker/worker.py` | final status update | `SET executed_by = :e` (`home` or `cloud`, never the host) | Executor becomes observed |
+
+After a platform change, tell me which lines changed and I'll add their fixed phrases to the ingest filter
+(another `infra/` change for you to apply).
