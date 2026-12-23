@@ -66,7 +66,9 @@ def assign(meta: Dict[str, Any], ev: Dict[str, Any]) -> Tuple[Optional[str], Dic
         meta["openRun"] = None
         meta["lastRun"] = {"id": rid, "start": open_run["start"], "end": ts}
         return rid, meta, rid
-    open_run = {**open_run, "last": max(ts, int(open_run.get("last") or 0))}
+    # A heartbeat change is not work: it must not keep a finished run open.
+    if ev["kind"] != "home.heartbeat":
+        open_run = {**open_run, "last": max(ts, int(open_run.get("last") or 0))}
     if ev["kind"] == "cp.state" and ev.get("data", {}).get("state") in ("pending", "running"):
         open_run["cloud"] = True
     meta["openRun"] = open_run

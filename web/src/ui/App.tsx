@@ -8,10 +8,12 @@ import { EventLog } from "./EventLog";
 import { ObjectNav } from "./ObjectNav";
 import { ReplayBar } from "./ReplayBar";
 import { StatusLine } from "./StatusLine";
+import { AsleepCard } from "./AsleepCard";
 import { Tour } from "./Tour";
 import { Schematic } from "./Schematic";
 import { TOUR } from "../content/tour";
 import { Teardown } from "../teardown/Teardown";
+import { LINKS } from "../content/links";
 
 function hasWebGL(): boolean {
   try {
@@ -149,6 +151,13 @@ export function App() {
         <div className="brand">
           <h1>Insomniac Daemons Dashboard</h1>
           <p>A scale-to-zero AI platform on AWS, as a living model</p>
+          <nav className="brand-links" aria-label="About this project">
+            {LINKS.map((l) => (
+              <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">
+                {l.label}
+              </a>
+            ))}
+          </nav>
         </div>
         <div className="top-actions">
           <div className="seg" role="tablist" aria-label="Mode">
@@ -191,7 +200,7 @@ export function App() {
       <ObjectNav />
       <Inspector />
       <Ledger />
-      {touring ? <Tour /> : mode === "replay" && <ReplayBar />}
+      {touring ? <Tour /> : mode === "replay" ? <ReplayBar /> : <AsleepCard />}
       {logOpen && <EventLog onClose={() => setLogOpen(false)} />}
       {webgl && <Teardown />}
     </div>

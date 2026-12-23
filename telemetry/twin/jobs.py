@@ -274,7 +274,18 @@ def heartbeat_events(now_ms: int, meta: Dict[str, Any], hb: Optional[Dict[str, A
     meta["home"] = hb
     if prev == hb:
         return []
+    meta["homeSince"] = now_ms
     return [make("home.heartbeat", now_ms, f"poll-hb|{now_ms}", hb)]
+
+
+def standing_heartbeat(meta: Dict[str, Any], ts_ms: int) -> Optional[Dict[str, Any]]:
+    """The reading still in force, as an event at `ts_ms`. None before the first reading.
+
+    Heartbeats are emitted only when they change, so a run that starts while the PC has been
+    online for days contains none. This puts the known state at its start.
+    """
+    hb = meta.get("home")
+    return make("home.heartbeat", ts_ms, f"standing-hb|{ts_ms}", hb) if hb else None
 
 
 def job_events(

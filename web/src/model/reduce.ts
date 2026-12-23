@@ -340,7 +340,8 @@ export function reduce(prev: WorldState, e: DashboardEvent): WorldState {
         online: bool(e, "online"),
         accepting: bool(e, "accepting"),
         nodes: Math.max(0, num(e, "nodes")),
-        lastSeen: bool(e, "online") ? e.ts : s.home.lastSeen,
+        // Live reports changes only: a PC that was online until this reading was seen until about now.
+        lastSeen: bool(e, "online") || s.home.online ? e.ts : s.home.lastSeen,
         confidence: e.confidence,
       };
       break;
