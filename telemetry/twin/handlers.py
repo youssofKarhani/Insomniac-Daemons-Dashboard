@@ -224,9 +224,14 @@ def apply_events(store: Store, meta: Dict[str, Any], events: List[Dict[str, Any]
                 meta["cp"] = {"state": state, "since": ev["ts"], "podsEmitted": False}
         elif ev["kind"] == "pods.ready":
             meta["cp"] = {**(meta.get("cp") or {}), "podsEmitted": True}
+        was_open = meta.get("openRun")
         rid, new_meta, closed_id = assign(meta, ev)
         meta.clear()
         meta.update(new_meta)
+        if rid and not was_open and meta.get("openRun"):
+            # A new run starts with the home PC's known state; see standing_heartbeat.
+            for hb in clean_events([e for e in [jobs_mod.standing_heartbeat(meta, ev["ts"])] if e]):
+                store.put_event(rid, hb)
         if rid:
             store.put_event(rid, ev)
         if closed_id:
@@ -238,6 +243,15 @@ def _queues_busy(meta: Dict[str, Any]) -> bool:
     """Work still waiting or in flight in the main queues, as of the last poll."""
     queues = (meta.get("poll") or {}).get("queues") or {}
     return any((q or {}).get("visible", 0) + (q or {}).get("inFlight", 0) > 0 for n, q in queues.items() if n in ("workflow", "gpu"))
+
+
+def _close_quiet(meta: Dict[str, Any], now_ms: int) -> List[str]:
+    new_meta, quiet = close_if_quiet(meta, now_ms, _queues_busy(meta))
+    if not quiet:
+        return []
+    meta.clear()
+    meta.update(new_meta)
+    return [quiet]
 
 
 def publish_all(store: Store, s3: Any, bucket: str, meta: Dict[str, Any], closed: List[str], now_ms: int) -> None:
@@ -255,6 +269,11 @@ def publish_all(store: Store, s3: Any, bucket: str, meta: Dict[str, Any], closed
     open_run = meta.get("openRun")
     run = open_run or meta.get("lastRun")
     events = store.run_events(run["id"]) if run else []
+    # The PC may have come or gone while no run was open; Live must still show where it stands.
+    beats = [e for e in events if e["kind"] == "home.heartbeat"]
+    if meta.get("home") and (not beats or beats[-1]["data"] != meta["home"]):
+        hb = jobs_mod.standing_heartbeat(meta, int(meta.get("homeSince") or now_ms))
+        events = events + ([hb] if hb else [])
     publish_live(s3, bucket, live_doc(now_ms, run, open_run is not None, events, meta.get("exporterAt")))
 
 
@@ -263,6 +282,9 @@ def handle(event: Dict[str, Any], env: Env, clients: Clients, store: Store, now_
     meta = store.get_meta()
     events: List[Dict[str, Any]]
     load_deny_words(clients, env)
+    # Close a run that went quiet before this call (after an outage or a redeploy), so new readings
+    # do not land in it.
+    closed: List[str] = _close_quiet(meta, now)
 
     if event.get("source") in ("aws.ec2", "aws.autoscaling", "aws.cloudwatch"):
         events = normalize(event, env.cp_instance, env.gpu_asg_prefix, lambda iid: lookup_instance(clients, env, meta, iid))
@@ -285,15 +307,15 @@ def handle(event: Dict[str, Any], env: Env, clients: Clients, store: Store, now_
         log.info("ignored event with source=%s", event.get("source"))
         return {"stored": 0}
 
+    # Published before new events apply: opening and closing another run would replace lastRun.
+    if closed:
+        publish_all(store, clients.s3, env.bucket, meta, closed, now)
+    closed_before = closed
     closed = apply_events(store, meta, events)
-    new_meta, quiet = close_if_quiet(meta, now, _queues_busy(meta))
-    if quiet:
-        meta.clear()
-        meta.update(new_meta)
-        closed.append(quiet)
+    closed += _close_quiet(meta, now)
     publish_all(store, clients.s3, env.bucket, meta, closed, now)
     store.put_meta(meta)
-    return {"stored": len(events), "closed": closed}
+    return {"stored": len(events), "closed": closed_before + closed}
 
 
 def _store_from_env(env: Env) -> Store:

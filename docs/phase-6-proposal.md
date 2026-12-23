@@ -213,7 +213,8 @@ The dashboard stays well under the $5/month target.
 4. Set the deny-word parameter to the PC's host name, in the AWS console or with
    `aws ssm put-parameter --overwrite`. It stays out of git and Terraform state.
 5. Check the result:
-   - Within 2 minutes `live.json` shows a `home.heartbeat` event while the PC runs.
+   - Within 2 minutes `live.json` shows a `home.heartbeat` event while the PC runs, even with no run open.
+   - The run left open since 2026-12-13 closes on the first poll and appears in `runs/index.json`.
    - Submit a test job: the dashboard shows the skip decision, then the job on the home bench.
 6. Cost check after a few days: the AWS Billing and Cost Management console shows no unexpected
    `sleepless-twin` charges.

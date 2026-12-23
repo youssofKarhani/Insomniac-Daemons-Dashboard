@@ -55,6 +55,9 @@ EventBridge schedule, daily ──> Lambda costs (Cost Explorer, Pricing API) �
   - **Inferred**: "pre-warm skipped", which machine executed a job, ledger write pulses, where a job is on the home bench, the alarm bells' age gauges.
   - **Sample-only**: status and result reads at the front door, the reason a job was forwarded, home inference durations.
   - A run in which the tower never woke (the home PC did the work) closes after 15 quiet minutes with empty queues (in the telemetry code; live once the telemetry Lambda is redeployed).
+  - Heartbeats are stored only when they change, so each new run starts with the reading in force, and `live.json` always carries the current one.
+- While AWS sleeps, Live offers "Watch a job run" (a sample, labelled as one) and the guided tour.
+- Link previews: the `og:` tags in `web/index.html` hold the site's absolute URL and `web/public/og-image.png` (1200×627). Update them if the site moves.
 - Freshness depends on the source: EC2 state changes arrive in seconds; queue counts and GPU group size are polled each minute, so up to about 75 s behind. Each object's inspector says which applies.
 - Per-object contract (source, states, freshness, connections, fallback): [docs/component-spec.md](docs/component-spec.md).
 

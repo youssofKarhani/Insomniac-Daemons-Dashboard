@@ -114,6 +114,9 @@ select { background: var(--panel-solid); max-width: 100%; }
 .top > * { pointer-events: auto; }
 .brand h1 { font-family: var(--display); font-size: 22px; margin: 0; letter-spacing: -0.01em; }
 .brand p { margin: 0; color: var(--muted); font-size: 13px; }
+.brand-links { display: flex; gap: 14px; margin-top: 2px; font-size: 13px; }
+.brand-links a { color: var(--aqua); text-decoration: underline; text-underline-offset: 3px; }
+.brand-links a:hover { color: var(--fg); }
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .top-actions .ghost { background: var(--panel); }
 
@@ -196,6 +199,16 @@ details ul { margin: 8px 0; padding-left: 18px; display: flex; flex-direction: c
 .track:focus-within { outline: 2px solid var(--aqua); outline-offset: 2px; }
 .legend { margin: 0; }
 
+/* Live while AWS sleeps: the way into something that moves (takes the replay bar's place) */
+.asleep {
+  position: absolute; bottom: 16px; left: 302px; right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: 640px; margin-left: auto; margin-right: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px;
+}
+.asleep h2 { font-family: var(--display); font-size: 20px; margin: 0; }
+.asleep p { margin: 0; }
+.asleep-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.asleep-actions button { padding: 8px 14px; }
+
 /* Guided tour (takes the replay bar's place) */
 .tour {
   position: absolute; bottom: 16px; left: 302px; right: max(16px, env(safe-area-inset-right, 0px));
@@ -249,7 +262,10 @@ button:disabled { opacity: 0.45; cursor: default; }
   .log { left: var(--gutter); right: max(16px, env(safe-area-inset-right, 0px)); width: auto; top: calc(var(--chrome-h, 190px) + 12px); max-height: 40%; z-index: 3; }
   .legend { display: none; }
   .tour { left: var(--gutter); right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px)); padding: 12px 14px; }
-  .tour h2 { font-size: 17px; }
+  .tour h2, .asleep h2 { font-size: 17px; }
+  .asleep { left: var(--gutter); right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px)); padding: 12px 14px; }
+  /* The inspector uses the same place on a phone. */
+  .has-selection .asleep { display: none; }
   .tour p { font-size: 14px; }
   /* On a phone the tour caption stands in for the inspector, which would cover it. */
   .touring .inspector { display: none; }
