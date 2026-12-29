@@ -1,0 +1,55 @@
+# How Railway serves the built site. Railpack uses this file in place of its default:
+# https://github.com/railwayapp/railpack/blob/main/core/providers/node/Caddyfile.template
+# It is that default plus the "Page caching" block; keep the rest in step with it.
+{
+	admin off
+	persist_config off
+	auto_https off
+
+	log {
+		format json
+	}
+
+	servers {
+		trusted_proxies static private_ranges 100.0.0.0/8 # trust Railway's proxy
+	}
+}
+
+# Railway sets PORT.
+:{$PORT:80} {
+	log {
+		format json
+	}
+
+	respond /health 200
+
+	header {
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# Page caching. Without this, browsers may reuse an old page for days after a deploy, and
+	# that page asks for scripts the new build no longer has. "no-cache" still lets them keep a
+	# copy, but they must check it is current first. Unknown addresses also return the page (see
+	# try_files), so this stops Cloudflare storing it as, say, a picture not deployed yet.
+	header {
+		match {
+			header Content-Type text/html*
+		}
+		Cache-Control "no-cache"
+	}
+
+	root * /app/dist
+
+	file_server {
+		hide .git
+		hide .env*
+	}
+
+	encode {
+		gzip
+		zstd
+	}
+
+	try_files {path} {path}.html {path}/index.html /index.html
+}
