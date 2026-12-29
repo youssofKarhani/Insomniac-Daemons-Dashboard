@@ -1,7 +1,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { STALE_AFTER_MS } from "../data/remote";
 import { SCENARIOS } from "../data/scenarios";
-import { currentWorld, useDashboard, sourceKey } from "../store";
+import { currentWorld, useDashboard } from "../store";
 import { useRates } from "./rates";
 import { dateUtc, duration } from "./format";
 
@@ -57,9 +57,6 @@ export function StatusLine() {
     note = (
       <span className="status-note">
         Not connected to AWS yet. This is where the last sample run ended.
-        <button className="link" onClick={() => loadSource(sourceKey(source))}>
-          Watch a sample run
-        </button>
       </span>
     );
   } else if (live.status === "connecting") {

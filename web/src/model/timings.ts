@@ -23,6 +23,12 @@ export const CONFIG = {
    * and its pods to start; see fullColdStartSampleSeconds().
    */
   coldStartSeconds: [90, 150] as const,
+  /**
+   * The start actually timed on 2026-12-13, EC2 launch to model ready, including a 10 GB vLLM
+   * image pull (services/common/config.py: WORKER_GATEWAY_READY_TIMEOUT_SECONDS). The range above
+   * is the documented design figure: it paces the samples and must not be quoted as measured.
+   */
+  coldStartObservedMinutes: 30,
   /** Live control-plane instance type, checked 2026-11-18 (the platform docs say t3.small). */
   controlPlaneType: "t3.medium",
   /**

@@ -178,7 +178,8 @@ export function boxKey(v: BoxView): string {
  */
 export function summaryLines(w: WorldState): string[] {
   const h = w.home;
-  const seen = h.lastSeen !== undefined ? ` · last seen ${duration(Math.max(0, w.t - h.lastSeen))}` : "";
+  // Only while away: Live reports heartbeats on change, so for an online PC this would be its arrival.
+  const seen = h.state === "offline" && h.lastSeen !== undefined ? ` · last seen ${duration(Math.max(0, w.t - h.lastSeen))}` : "";
   const homeText =
     h.state === "offline" ? "offline" : h.state === "paused" ? "online, paused" : h.state === "busy" ? "online, accepting, working" : "online, accepting";
   const tower = w.cp.state === "stopped" ? "asleep" : w.cp.state === "running" ? "awake" : w.cp.state === "pending" ? "waking" : "going to sleep";

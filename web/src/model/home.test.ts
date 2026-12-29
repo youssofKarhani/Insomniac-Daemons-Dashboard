@@ -226,7 +226,10 @@ describe("home heartbeat", () => {
     s = reduce(s, hb("2", 200, true, false));
     expect(s.home.state).toBe("paused");
     s = reduce(s, hb("3", 300, false, false));
-    expect(s.home).toMatchObject({ state: "offline", lastSeen: 200, since: 300 });
+    // Readings arrive on change only, so it was seen until the reading that found it gone.
+    expect(s.home).toMatchObject({ state: "offline", lastSeen: 300, since: 300 });
+    s = reduce(s, hb("4", 400, false, false));
+    expect(s.home.lastSeen).toBe(300);
   });
 
   it("every heartbeat pulses the ledger, as a DynamoDB write", () => {

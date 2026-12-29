@@ -15,7 +15,8 @@ export function describe(id: ObjectId, w: WorldState): string {
       return `Next run at ${CONFIG.prewarmUtc} UTC${w.home.state === "offline" ? "" : "; skipped while the home PC is online"}.`;
     case "homeNode": {
       const h = w.home;
-      const seen = h.lastSeen !== undefined ? ` · last seen ${since(h.lastSeen)} ago` : "";
+      // Heartbeats arrive only when they change, so for an online PC this would be when it came online.
+      const seen = h.state === "offline" && h.lastSeen !== undefined ? ` · last seen ${since(h.lastSeen)} ago` : "";
       const label = h.state === "offline" ? "offline" : h.state === "paused" ? "online, paused (not accepting)" : h.state === "busy" ? "online, accepting, working on a job" : "online, accepting";
       return `Home PC: ${label}${seen}${inferred(h.confidence === "inferred")}.`;
     }

@@ -213,7 +213,8 @@ The dashboard stays well under the $5/month target.
 4. Set the deny-word parameter to the PC's host name, in the AWS console or with
    `aws ssm put-parameter --overwrite`. It stays out of git and Terraform state.
 5. Check the result:
-   - Within 2 minutes `live.json` shows a `home.heartbeat` event while the PC runs.
+   - Within 2 minutes `live.json` shows a `home.heartbeat` event while the PC runs, even with no run open.
+   - The run left open since 2026-12-13 closes on the first poll and appears in `runs/index.json`.
    - Submit a test job: the dashboard shows the skip decision, then the job on the home bench.
 6. Cost check after a few days: the AWS Billing and Cost Management console shows no unexpected
    `sleepless-twin` charges.
@@ -225,13 +226,13 @@ before. It then reports only pods, KEDA, vLLM and the GPU node. Skip this if you
 
 ### C. Platform repo changes (optional; the dashboard works without them)
 
-These make three inferred facts observable. All are for you to make in `My sleepless slaves` or
+These make three inferred facts observable. All are for you to make in `Insomniac-Daemons` or
 `Home-node`. Each value is fixed, so the dashboard could publish it as is.
 
 | Repo | File | Change | Dashboard gain |
 |---|---|---|---|
-| My sleepless slaves | `services/wake_lambda/handler.py` `handle_scheduled_prewarm` | `logger.info("Scheduled pre-warm skipped: home node online")` before the early return | "Pre-warm skipped" becomes observed |
-| My sleepless slaves | `services/wake_lambda/handler.py` `handle_submit_job` | `logger.info("Wake skipped: home node online")` in the `online is True` branch | The skip no longer depends on parsing `online=` |
+| Insomniac-Daemons | `services/wake_lambda/handler.py` `handle_scheduled_prewarm` | `logger.info("Scheduled pre-warm skipped: home node online")` before the early return | "Pre-warm skipped" becomes observed |
+| Insomniac-Daemons | `services/wake_lambda/handler.py` `handle_submit_job` | `logger.info("Wake skipped: home node online")` in the `online is True` branch | The skip no longer depends on parsing `online=` |
 | Home-node | its job-record update on forward | `SET forward_reason = :r` (`alias`, `context` or `laya`) | Forward reasons in Live |
 | Home-node + `services/ai_worker/worker.py` | final status update | `SET executed_by = :e` (`home` or `cloud`, never the host) | Executor becomes observed |
 

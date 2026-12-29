@@ -1,6 +1,6 @@
 # Insomniac Daemons Dashboard
 
-This folder holds the interactive dashboard of the "My Sleepless Slaves" AWS platform.
+This folder holds the interactive dashboard of the "Insomniac Daemons" AWS platform.
 
 ## Hard rule: the platform repo is read-only
 

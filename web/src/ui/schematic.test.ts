@@ -138,11 +138,14 @@ describe("2D schematic: home PC and state", () => {
     w = reduce(w, ev("h1", 1_000, "home.heartbeat", { online: true, accepting: true, nodes: 1 }));
     w = { ...w, t: 13_000 };
     expect(statusOf("homeNode", w)).toEqual({ tone: "idle", text: "Online, accepting", inferred: false });
-    expect(summaryLines(w)[0]).toBe("Home PC: online, accepting · last seen 12 s");
-    expect(describeObject("homeNode", w)).toBe("Home PC: online, accepting · last seen 12 s ago.");
+    expect(summaryLines(w)[0]).toBe("Home PC: online, accepting");
+    expect(describeObject("homeNode", w)).toBe("Home PC: online, accepting.");
     w = reduce(w, ev("h2", 14_000, "home.heartbeat", { online: true, accepting: false, nodes: 1 }));
     expect(statusOf("homeNode", w).text).toBe("Paused");
     expect(summaryLines(w)[0]).toContain("online, paused");
+    w = { ...reduce(w, ev("h3", 20_000, "home.heartbeat", { online: false, accepting: false, nodes: 0 })), t: 32_000 };
+    expect(summaryLines(w)[0]).toBe("Home PC: offline · last seen 12 s");
+    expect(describeObject("homeNode", w)).toBe("Home PC: offline · last seen 12 s ago.");
   });
 
   it("puts a job on the home bench in the home boxes and counts it once", () => {

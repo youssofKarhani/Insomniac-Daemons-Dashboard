@@ -113,7 +113,7 @@ export const TOUR: TourStop[] = [
   {
     objectId: "vllm",
     title: "The model core",
-    caption: `The model loads from the drive and the core lights up. From an idle platform to a ready model takes about ${CONFIG.coldStartSeconds[0]}–${CONFIG.coldStartSeconds[1]} seconds of GPU start, after the tower itself has booted.`,
+    caption: `The model loads from the drive and the core lights up. This sample shows the GPU start as designed, in about two minutes. A real one, timed on 13 December 2026, took about ${CONFIG.coldStartObservedMinutes} minutes, including a 10 GB software download.`,
     scenario: "cold-gpu",
     anchor: { kind: "vllm.state", match: (e: DashboardEvent) => e.data.state === "ready" },
   },

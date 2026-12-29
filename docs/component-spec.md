@@ -107,7 +107,7 @@ The coder model's slot on the drive is shown as reserved, not loaded, until its 
 
 | Phase | Figure | Source |
 | --- | --- | --- |
-| GPU start (autoscaler reacts to model ready) | 90–150 s | Platform architecture docs |
+| GPU start (autoscaler reacts to model ready) | 90–150 s by design, used by the samples; about 30 min when timed on 2026-12-13, including a 10 GB vLLM image pull | Platform architecture docs; platform fix of 2026-12-13 |
 | Full cold start (everything asleep) | Tower boot and pod start, then KEDA poll, then GPU start; about 3.7 min in the samples | `fullColdStartSampleSeconds()`; replace with medians from recorded runs |
 | KEDA poll / cooldown | 15 s / 120 s | `k8s/keda/scaledobject.yaml` |
 | Autoscaler scale-down | 2 min unneeded | Cluster Autoscaler flags |

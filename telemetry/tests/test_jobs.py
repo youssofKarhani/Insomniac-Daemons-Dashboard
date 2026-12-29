@@ -296,3 +296,82 @@ def test_poll_without_salt_publishes_heartbeat_but_no_jobs() -> None:
     w.poll(NOW_MS)
     kinds = [e["kind"] for e in w.s3.objects["live.json"]["events"]]
     assert "job.leased" not in kinds
+
+
+def home_world(monkeypatch: Any) -> Any:
+    """A World whose home PC heartbeat reading is set directly: w.hb."""
+    from tests.test_telemetry import World
+    from twin import handlers
+
+    handlers._params.clear()
+    w = World()
+    w.env.jobs_table = "jobs"
+    w.clients._c["dynamodb"] = FakeDdb()
+    w.hb = {"online": True, "accepting": True, "nodes": 1}
+    monkeypatch.setattr(jobs, "read_heartbeat", lambda *_: dict(w.hb))
+    return w
+
+
+def beats(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [e for e in doc["events"] if e["kind"] == "home.heartbeat"]
+
+
+def test_a_run_that_starts_while_the_pc_stays_online_knows_it_is_online(monkeypatch: Any) -> None:
+    from tests.test_telemetry import Q
+    from twin.runs import QUIET_CLOSE_MS
+
+    w = home_world(monkeypatch)
+    day = 24 * 60 * 60_000
+    w.poll(NOW_MS)  # online; no run is open
+    live = w.s3.objects["live.json"]
+    assert live["run"] is None and beats(live)[0]["data"]["online"] is True
+    start = NOW_MS + 3 * day  # nothing changed for days, then a job arrives
+    w.sqs.depth[Q["workflow"]] = (0, 1)
+    w.poll(start)
+    live = w.s3.objects["live.json"]
+    assert [(e["ts"], e["data"]["online"]) for e in beats(live)] == [(start, True)]
+    # The recorded run carries it too, so a replay draws the PC as online.
+    w.sqs.depth[Q["workflow"]] = (0, 0)
+    w.poll(start + 60_000)
+    w.poll(start + 60_000 + QUIET_CLOSE_MS)
+    run = w.s3.objects["live.json"]["run"]
+    assert run["open"] is False
+    assert len(beats(w.s3.objects[f"runs/{run['id']}.json"])) == 1
+    # Going offline long after the run closed still reaches Live.
+    w.hb = {"online": False, "accepting": False, "nodes": 0}
+    w.poll(start + day)
+    assert beats(w.s3.objects["live.json"])[-1]["data"]["online"] is False
+    w.assert_safe()
+
+
+def test_a_heartbeat_change_does_not_keep_a_run_open(monkeypatch: Any) -> None:
+    from tests.test_telemetry import Q
+    from twin.runs import QUIET_CLOSE_MS
+
+    w = home_world(monkeypatch)
+    w.poll(NOW_MS - 60_000)  # asleep baseline
+    w.sqs.depth[Q["workflow"]] = (0, 1)
+    w.poll(NOW_MS)
+    w.sqs.depth[Q["workflow"]] = (0, 0)
+    done = NOW_MS + 60_000
+    w.poll(done)
+    w.hb = {"online": False, "accepting": False, "nodes": 0}
+    w.poll(done + QUIET_CLOSE_MS - 60_000)
+    w.poll(done + QUIET_CLOSE_MS)
+    run = w.s3.objects["live.json"]["run"]
+    assert run["open"] is False and run["end"] == done
+
+
+def test_a_run_left_open_by_the_old_code_closes_on_the_first_poll(monkeypatch: Any) -> None:
+    """Live on 2026-12-23: a home-only run open for ten days, with no "last" recorded."""
+    w = home_world(monkeypatch)
+    old = NOW_MS - 10 * 24 * 60 * 60_000
+    meta = w.store.get_meta()
+    meta["openRun"] = {"id": "r-20261213-190907", "start": old}
+    meta["poll"] = {"queues": {q: {"visible": 0, "inFlight": 0} for q in ("workflow", "gpu", "workflowDlq", "gpuDlq")}}
+    w.store.put_meta(meta)
+    out = w.poll(NOW_MS)
+    assert out["closed"] == ["r-20261213-190907"]
+    live = w.s3.objects["live.json"]
+    assert live["run"]["open"] is False and beats(live)[-1]["data"]["online"] is True
+    assert [r["id"] for r in w.s3.objects["runs/index.json"]["runs"]] == ["r-20261213-190907"]
