@@ -148,7 +148,7 @@ export const OBJECTS: Record<ObjectId, ObjectInfo> = {
     aws: "Amazon EC2 + K3s",
     object: "Tower",
     plain: "A small, cheap server that runs the platform's cloud brain. Now that the home PC is the main worker, it sleeps through most jobs and is woken only as a fallback.",
-    engineer: ["Single-node K3s cluster in the first Availability Zone.", "t3.medium (checked against the live instance).", "Stopped (not terminated) when idle, so it keeps its disk and boots in about a minute.", "From fully asleep, a GPU job waits for the tower and its services first, then the 90–150 s GPU start."],
+    engineer: ["Single-node K3s cluster in the first Availability Zone.", "t3.medium (checked against the live instance).", "Stopped (not terminated) when idle, so it keeps its disk and boots in about a minute.", "From fully asleep, a GPU job waits for the tower and its services first, then the GPU start (see the GPU cassette)."],
     alwaysOn: false,
     live: "Observed: EC2 state changes arrive within seconds; a check every minute catches anything missed.",
   },
@@ -207,7 +207,7 @@ export const OBJECTS: Record<ObjectId, ObjectInfo> = {
     plain: "The expensive part. It only exists while there is GPU work, then it is handed back.",
     engineer: [
       "Group size 0 to 1, pinned to the second Availability Zone because the model disk lives there.",
-      "Launches On-Demand today; Spot is configured but blocked by an organisation policy.", "GPU start is 90–150 s from launch to model ready. It does not include waking the tower.",
+      "Launches On-Demand today; Spot is configured but blocked by an organisation policy.", "GPU start was designed for 90–150 s; the one timed on 2026-12-13 took about 30 min, including a 10 GB vLLM image pull. Neither includes waking the tower.",
     ],
     alwaysOn: false,
     live: "Observed: GPU instance state changes, launch failures and Spot warnings arrive within seconds.",

@@ -226,13 +226,13 @@ before. It then reports only pods, KEDA, vLLM and the GPU node. Skip this if you
 
 ### C. Platform repo changes (optional; the dashboard works without them)
 
-These make three inferred facts observable. All are for you to make in `My sleepless slaves` or
+These make three inferred facts observable. All are for you to make in `Insomniac-Daemons` or
 `Home-node`. Each value is fixed, so the dashboard could publish it as is.
 
 | Repo | File | Change | Dashboard gain |
 |---|---|---|---|
-| My sleepless slaves | `services/wake_lambda/handler.py` `handle_scheduled_prewarm` | `logger.info("Scheduled pre-warm skipped: home node online")` before the early return | "Pre-warm skipped" becomes observed |
-| My sleepless slaves | `services/wake_lambda/handler.py` `handle_submit_job` | `logger.info("Wake skipped: home node online")` in the `online is True` branch | The skip no longer depends on parsing `online=` |
+| Insomniac-Daemons | `services/wake_lambda/handler.py` `handle_scheduled_prewarm` | `logger.info("Scheduled pre-warm skipped: home node online")` before the early return | "Pre-warm skipped" becomes observed |
+| Insomniac-Daemons | `services/wake_lambda/handler.py` `handle_submit_job` | `logger.info("Wake skipped: home node online")` in the `online is True` branch | The skip no longer depends on parsing `online=` |
 | Home-node | its job-record update on forward | `SET forward_reason = :r` (`alias`, `context` or `laya`) | Forward reasons in Live |
 | Home-node + `services/ai_worker/worker.py` | final status update | `SET executed_by = :e` (`home` or `cloud`, never the host) | Executor becomes observed |
 

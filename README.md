@@ -1,15 +1,17 @@
 # Insomniac Daemons Dashboard
 
-An interactive isometric dashboard of the scale-to-zero AI platform on AWS ("My Sleepless Slaves").
+An interactive isometric dashboard of the scale-to-zero AI platform on AWS ("Insomniac Daemons").
+
+**Live site:** https://daemons.youssof-karhani.com/
 
 - Brief: [docs/brief.html](docs/brief.html)
 - Design direction (Phase A): [docs/design.html](docs/design.html)
 
-## Status: Phase B, day-one prototype
+## Status: live, connected to AWS
 
-Static site, no AWS connection yet. Everything moving on screen comes from **sample traces** generated from the platform's real configuration timings (`web/src/model/timings.ts`). The UI labels them as samples.
+The site reads real, read-only telemetry from the platform. Sample traces, built from configuration timings and placeholder durations (`web/src/model/timings.ts`), are used for the tour and the sample replays, and the UI labels them as samples.
 
-- **Live**: shows the platform asleep and says telemetry is not connected yet.
+- **Live**: the platform's current state and cost, updated about once a minute. Still to be deployed: home PC state (Phase 6) and the in-cluster exporter (Phase D).
 - **Replay**: 14 sample runs, with timeline, speed, stepping and captions. Home-primary: home PC handles it, home forwards a big job, home PC offline, home PC paused, home stalls and the alarm rescues, pre-warm skipped, retries stay queued. Cloud fallback (each opens with a stale heartbeat): cold GPU job, LAYA reject, decision-only, verification failure, retries to DLQ, pre-warm with no work, warm second job.
 - **Explore**: click or Tab through any object for a plain-language and an engineering explanation.
 
@@ -27,8 +29,8 @@ pnpm build
 
 ```
 DashboardEvent[] ──> reduce() ──> WorldState ──> scene objects ease toward it each frame
-   (sample traces now,         (pure, idempotent,     (procedural boxes in web/src/scene)
-    AWS telemetry later)        shared by Live and Replay)
+   (AWS telemetry or           (pure, idempotent,     (procedural boxes in web/src/scene)
+    sample traces)              shared by Live and Replay)
 ```
 
 - `web/src/model/`: event schema, reducer, replay timeline (long waits compressed and marked).
@@ -36,7 +38,7 @@ DashboardEvent[] ──> reduce() ──> WorldState ──> scene objects ease 
 - `web/src/scene/`: procedural isometric kit and every object.
 - `web/src/content/`: inspector copy and captions. Public-safe: no IDs or URLs.
 
-## Phase C: real telemetry (built, not yet deployed)
+## Phase C: real telemetry (deployed)
 
 ```
 EventBridge (EC2 state, Spot warning, GPU launch failure) ─┐
