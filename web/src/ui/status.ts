@@ -33,7 +33,7 @@ export function statusOf(id: ObjectId, w: WorldState, tickets = ticketsByLocatio
   switch (id) {
     case "clock":
       if (recent(w.pulses.prewarmSkipped)) return { tone: "idle", text: "Skipped (home on)", inferred: true };
-      return recent(w.pulses.clock) ? { tone: "busy", text: "Firing" } : { tone: "always", text: `Next ${CONFIG.prewarmUtc} UTC` };
+      return recent(w.pulses.clock) ? { tone: "busy", text: "Firing" } : { tone: "off", text: "Off since 13 Dec" };
     case "gateway":
       if (recent(w.pulses.gateway)) return { tone: "busy", text: w.pulses.route?.startsWith("/jobs/") ? "Status read" : "Request in" };
       return { tone: "always", text: "Open · key needed" };
