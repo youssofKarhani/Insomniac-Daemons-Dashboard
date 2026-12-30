@@ -22,7 +22,7 @@ export interface District {
 }
 
 export const DISTRICTS: Record<string, District> = {
-  always: { id: "always", label: "Always on", objects: ["clock", "gateway", "lambda", "ssm", "vpc"] },
+  always: { id: "always", label: "Entry and network", objects: ["clock", "gateway", "lambda", "ssm", "vpc"] },
   queues: { id: "queues", label: "Queues", objects: ["workflowQueue", "workflowDlq", "gpuQueue", "gpuDlq", "keda"] },
   cp: { id: "cp", label: "Control plane · eu-north-1a", objects: ["controlPlane", "pods", "laya", "watchdog", "autoscaler"], platform: true },
   gpu: { id: "gpu", label: "GPU · eu-north-1c", objects: ["gpuNode", "vllm", "guard", "modelVolume"], platform: true },

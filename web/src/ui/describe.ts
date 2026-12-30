@@ -12,7 +12,7 @@ export function describe(id: ObjectId, w: WorldState): string {
   switch (id) {
     case "clock":
       if (w.pulses.prewarmSkipped !== undefined && w.t - w.pulses.prewarmSkipped < 60_000) return "Skipped this morning: the home PC was online (inferred).";
-      return `Next run at ${CONFIG.prewarmUtc} UTC${w.home.state === "offline" ? "" : "; skipped while the home PC is online"}.`;
+      return `Switched off since ${CONFIG.prewarmOffSince}. It used to fire at ${CONFIG.prewarmUtc} UTC.`;
     case "homeNode": {
       const h = w.home;
       // Heartbeats arrive only when they change, so for an online PC this would be when it came online.

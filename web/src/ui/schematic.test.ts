@@ -46,6 +46,16 @@ describe("2D schematic", () => {
     }
   });
 
+  it("shows the morning pre-warm as switched off, except while a recorded tick plays", () => {
+    let w = initialState(0);
+    expect(statusOf("clock", w)).toEqual({ tone: "off", text: "Off since 13 Dec" });
+    expect(describeObject("clock", w)).toContain("Switched off since 13 December 2026");
+    expect(OBJECTS.clock.alwaysOn).toBe(false);
+    w = reduce(w, { id: "tick", ts: 1000, kind: "ingress.prewarm", confidence: "observed", data: {} });
+    expect(statusOf("clock", w).text).toBe("Firing");
+    expect(statusOf("clock", { ...w, t: 60_000 }).text).toBe("Off since 13 Dec");
+  });
+
   it("shows the same tickets the 3D scene draws, without counting a job twice", () => {
     let w = initialState(0);
     for (const e of buildScenario("warm-pair")) w = reduce(w, e);

@@ -11,7 +11,7 @@ An interactive isometric dashboard of the scale-to-zero AI platform on AWS ("Ins
 
 The site reads real, read-only telemetry from the platform. Sample traces, built from configuration timings and placeholder durations (`web/src/model/timings.ts`), are used for the tour and the sample replays, and the UI labels them as samples.
 
-- **Live**: the platform's current state and cost, updated about once a minute. Still to be deployed: home PC state (Phase 6) and the in-cluster exporter (Phase D).
+- **Live**: the platform's current state and cost, including home PC state (Phase 6), updated about once a minute. Still to be deployed: the in-cluster exporter (Phase D).
 - **Replay**: 14 sample runs, with timeline, speed, stepping and captions. Home-primary: home PC handles it, home forwards a big job, home PC offline, home PC paused, home stalls and the alarm rescues, pre-warm skipped, retries stay queued. Cloud fallback (each opens with a stale heartbeat): cold GPU job, LAYA reject, decision-only, verification failure, retries to DLQ, pre-warm with no work, warm second job.
 - **Explore**: click or Tab through any object for a plain-language and an engineering explanation.
 
@@ -51,12 +51,12 @@ EventBridge schedule, daily ──> Lambda costs (Cost Explorer, Pricing API) �
 - `telemetry/`: Python 3.12 Lambdas. Every published document passes an allowlist and a scanner that blocks ARNs, account ids, resource ids, IPs and URLs (`twin/redact.py`).
 - `infra/`: Terraform for the dashboard's own resources. Platform resources are only looked up by name; none are modified.
 - A *run* is one wake session of the control plane.
-- What is observed vs inferred today: control-plane and GPU instance states, queue depths, GPU group capacity and launch lock are **observed**. Pod readiness is **inferred** (40 s after the host runs). KEDA, vLLM and job identities need the in-cluster exporter (Phase D) and are not shown live.
+- What is observed vs inferred today: control-plane and GPU instance states, queue depths, GPU group capacity and launch lock are **observed**. Pod readiness is **inferred** (40 s after the host runs). Jobs, under pseudonyms, come from the wake Lambda's log and the platform's DynamoDB jobs table (`twin/jobs.py`). KEDA and vLLM need the in-cluster exporter (Phase D) and are not shown live.
 - **Since 2026-12-10 the home PC is the platform's primary worker** and AWS compute is the fallback (see [docs/home-primary-plan.md](docs/home-primary-plan.md)). The dashboard models it as follows:
-  - **Observed** (once Phase 6 is applied): the home PC's heartbeat (online, accepting, node count, never names), the wake switch's skip-or-wake decision, alarm state changes, lease owners as home/cloud when the poll catches them, forwards to the GPU queue.
+  - **Observed** (Phase 6, deployed): the home PC's heartbeat (online, accepting, node count, never names), the wake switch's skip-or-wake decision, alarm state changes, lease owners as home/cloud when the poll catches them, forwards to the GPU queue.
   - **Inferred**: "pre-warm skipped", which machine executed a job, ledger write pulses, where a job is on the home bench, the alarm bells' age gauges.
   - **Sample-only**: status and result reads at the front door, the reason a job was forwarded, home inference durations.
-  - A run in which the tower never woke (the home PC did the work) closes after 15 quiet minutes with empty queues (in the telemetry code; live once the telemetry Lambda is redeployed).
+  - A run in which the tower never woke (the home PC did the work) closes after 15 quiet minutes with empty queues.
   - Heartbeats are stored only when they change, so each new run starts with the reading in force, and `live.json` always carries the current one.
 - While AWS sleeps, Live offers "Watch a job run" (a sample, labelled as one) and the guided tour.
 - Link previews: the `og:` tags in `web/index.html` hold the site's absolute URL and `web/public/og-image.png` (1200×627). Update them if the site moves.
@@ -93,10 +93,10 @@ foreach ($n in (terraform output -json ingest_secret_params | ConvertFrom-Json))
 ## Phase D: application-level telemetry
 
 - `telemetry/twin/ingest.py`: ingest Lambda (signed exporter batches, wake Lambda log lines). Deployed.
-- Wake Lambda log subscription (five fixed phrases). Deployed.
+- Wake Lambda log subscription (seven fixed phrases). Deployed.
 - Guided tour: 19 stops: a job the home PC handles while AWS sleeps, a forward to the GPU, the cloud's cold start and a LAYA rejection, the alarm safety net, and the asleep floor in the ledger (`web/src/content/tour.ts`). Works offline, labelled SAMPLE, respects reduced motion.
 - 2D view: an SVG schematic from the same world state, chosen automatically without WebGL and offered as a toggle (`web/src/ui/Schematic.tsx`). State is written as text as well as colour.
-- `exporter/`: read-only in-cluster exporter for job steps and pod, KEDA, vLLM and autoscaler state. Built and tested; the owner deploys it, see [exporter/README.md](exporter/README.md).
+- `exporter/`: read-only in-cluster exporter for pod, KEDA, vLLM, GPU node and autoscaler state. Job steps come from DynamoDB through the telemetry Lambda instead. Built and tested; the owner deploys it, see [exporter/README.md](exporter/README.md).
 - Spec and as-built notes: [docs/phase-d-spec.md](docs/phase-d-spec.md).
 
 ```bash

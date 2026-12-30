@@ -34,8 +34,12 @@ export const CONFIG = {
   /**
    * EventBridge rule personal-ai-control-plane-prewarm. Since 2026-12-10 it is skipped while the
    * home PC is online (services/wake_lambda/handler.py: handle_scheduled_prewarm).
+   * Switched off on 2026-12-13 (terraform/dev/variables.tf: enable_scheduled_prewarm = false).
+   * The time still describes runs recorded before then. If the schedule is turned back on, restore
+   * the "Next 06:55 UTC" wording in ui/status.ts and ui/describe.ts and the clock's copy.
    */
   prewarmUtc: "06:55",
+  prewarmOffSince: "13 December 2026",
 
   // ---- Home PC as primary worker (platform main, PRs #1 and #2, merged 2026-12-10) ----
 
